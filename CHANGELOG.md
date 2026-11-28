@@ -8,6 +8,37 @@
 
 ## [未发布]
 
+### 新增
+
+- **功能开关页**：模块 App →「功能开关」，11 项全部可单独开关（会员、受限内容、赞助、防撤回、
+  已读、在线、截图、输入中、置顶上限、文件夹上限、适配弹窗）。
+  写入 LSPosed remote preferences，目标进程用 `XposedModule#getRemotePreferences` 读同一份。
+- **开关即时生效**：改完调 `XposedService#hotReloadModule`，框架丢旧 hook 后由
+  `onHotReloaded` 自己重装（框架不会重走 package 回调，不重装就会静默失效）。
+  热重载不可用时退化为下次冷启动生效，设置页给出结果。
+- 依赖 `io.github.libxposed:service:102.0.0`（本地 aar 形式，见 build.gradle 注释）。
+
+### 修复
+
+- **多设备已读状态不同步**：`TL_messages_readHistory` / `TL_channels_readHistory` 之前被
+  `ConnectionsManager#sendRequest` 无条件丢弃。本机是乐观置读（界面立刻变已读），服务器从未收到
+  上报，`read_inbox_max_id` 不前进，其他设备拉到的始终是未读；频道未读红点还会反复长回来。
+  已读拦截默认改为 **关**，隐私诉求交给账号自带的「隐私和安全 → 已读回执」。
+- **开关形同虚设**：`RequestHook` 之前直接遍历 `BLOCKED_REQUESTS` 全量丢弃，不看任何开关。
+  现统一走 `Anchor.blockRequest(...)`，逐项受 `Prefs` 控制。
+- **防撤回漏频道**：只拦了 `updateDeleteMessages`，频道/超级群的
+  `updateDeleteChannelMessages` 照样撤回。已补。
+- **发送层返回类型不安全**：`sendRequest` 若某重载既不是 `int` 也不是 `void`，
+  之前会返回 `null` 给宿主；现在这类重载直接放行并记一次日志。
+- 在线状态拦截默认改为 **关**：会让服务器认为设备常在线，影响 push 与「最后在线」。
+- 补 `TL_messages_setTyping`，默认关。此前 CHANGELOG 写了「拦截输入中」，代码里并没有这一项。
+
+### 工程
+
+- 开关快照在 `Prefs.load` 时固化，`Hooks` 与各 hook 不再读编译期常量；
+  `Anchor` 里的 `ENABLE_*` 全部迁走，避免"改了常量但拦截表还在拦"的死角。
+- `Engine` 落点探测不再受开关约束（结果要进缓存），只有安装阶段按开关决定 ok / disabled。
+
 ## [1.0.0] - 2026-11-18
 
 首个可用版本。

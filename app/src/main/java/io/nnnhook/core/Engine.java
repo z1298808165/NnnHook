@@ -19,11 +19,8 @@ import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
-import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
-import java.util.Locale;
-import java.util.Map;
 import java.util.Set;
 
 /**
@@ -167,7 +164,6 @@ public final class Engine {
         }
 
         // 会员判定方法（读 premium 字段的无参 boolean，实测 2 个）
-        r.premiumFlag = null;
         r.premiumFlagData.clear();
         if (Anchor.ENABLE_SHAPE_PREMIUM) {
             r.premiumFlagData = pickPremiumReaders(b);
@@ -194,50 +190,50 @@ public final class Engine {
         }
 
         // ── 广告 / 赞助 ────────────────────────────────────────
-        if (Anchor.ENABLE_SPONSORED) {
-            if (pg != null) pg.begin(HookPoint.SPONSORED);
-            r.sponsoredDeserializers = pickDeserializersOf(b, Anchor.SPONSORED_MSGS);
-            if (pg != null) {
-                if (r.sponsoredDeserializers.isEmpty()) {
-                    pg.miss(HookPoint.SPONSORED, "sponsoredMessages 上没有 TLdeserialize");
-                } else {
-                    pg.ok(HookPoint.SPONSORED, names(r.sponsoredDeserializers));
-                }
+        // 落点一律探测（结果要进缓存），功能开关只在安装阶段生效。
+        if (pg != null) pg.begin(HookPoint.SPONSORED);
+        r.sponsoredDeserializers = pickDeserializersOf(b, Anchor.SPONSORED_MSGS);
+        if (pg != null) {
+            if (r.sponsoredDeserializers.isEmpty()) {
+                pg.miss(HookPoint.SPONSORED, "sponsoredMessages 上没有 TLdeserialize");
+            } else {
+                pg.ok(HookPoint.SPONSORED, names(r.sponsoredDeserializers));
             }
-        } else if (pg != null) {
-            pg.disabled(HookPoint.SPONSORED, "开关关闭");
         }
 
-        // ── 发送层：已读回执 / 在线状态 / 截图提示 ─────────────
+        // ── 发送层：已读回执 / 在线状态 / 截图提示 / 输入中 ──────
         r.sendRequests = pickSendRequests(b);
         boolean sendOk = !r.sendRequests.isEmpty();
         if (pg != null) {
             pg.begin(HookPoint.READ_RECEIPT);
+            pg.begin(HookPoint.ONLINE_STATUS);
+            pg.begin(HookPoint.SCREENSHOT);
+            pg.begin(HookPoint.TYPING);
             if (sendOk) {
-                pg.ok(HookPoint.READ_RECEIPT, "sendRequest × " + r.sendRequests.size() + " 个重载");
-                pg.ok(HookPoint.ONLINE_STATUS, "共用 sendRequest 落点");
-                pg.ok(HookPoint.SCREENSHOT, "共用 sendRequest 落点");
+                String wpn = "sendRequest × " + r.sendRequests.size() + " 个重载";
+                markSendPoint(pg, HookPoint.READ_RECEIPT, Prefs.K_READ_RECEIPT, wpn,
+                        "放行 readHistory，多设备已读可同步");
+                markSendPoint(pg, HookPoint.ONLINE_STATUS, Prefs.K_ONLINE_STATUS, wpn, "开关关闭");
+                markSendPoint(pg, HookPoint.SCREENSHOT, Prefs.K_SCREENSHOT, wpn, "开关关闭");
+                markSendPoint(pg, HookPoint.TYPING, Prefs.K_TYPING, wpn, "开关关闭");
             } else {
                 pg.miss(HookPoint.READ_RECEIPT, "ConnectionsManager#sendRequest 未命中");
                 pg.miss(HookPoint.ONLINE_STATUS, "同上");
                 pg.miss(HookPoint.SCREENSHOT, "同上");
+                pg.miss(HookPoint.TYPING, "同上");
             }
         }
-        if (!sendOk) L.w(TAG, "sendRequest 没找到，三个发送层功能会全部失效");
+        if (!sendOk) L.w(TAG, "sendRequest 没找到，四个发送层功能会全部失效");
 
         // ── 防撤回 ────────────────────────────────────────────
-        if (Anchor.ENABLE_ANTI_DELETE) {
-            if (pg != null) pg.begin(HookPoint.ANTI_DELETE);
-            r.antiDeleteMethods = pickAntiDelete(b);
-            if (pg != null) {
-                if (r.antiDeleteMethods.isEmpty()) {
-                    pg.miss(HookPoint.ANTI_DELETE, "TL_updateDeleteMessages#readParams 未命中");
-                } else {
-                    pg.ok(HookPoint.ANTI_DELETE, names(r.antiDeleteMethods));
-                }
+        if (pg != null) pg.begin(HookPoint.ANTI_DELETE);
+        r.antiDeleteMethods = pickAntiDelete(b);
+        if (pg != null) {
+            if (r.antiDeleteMethods.isEmpty()) {
+                pg.miss(HookPoint.ANTI_DELETE, "updateDeleteMessages/ChannelMessages#readParams 未命中");
+            } else {
+                pg.ok(HookPoint.ANTI_DELETE, names(r.antiDeleteMethods));
             }
-        } else if (pg != null) {
-            pg.disabled(HookPoint.ANTI_DELETE, "开关关闭");
         }
 
         // ── 上限诊断：读上限 key 的那个方法 ─────────────────────
@@ -247,64 +243,63 @@ public final class Engine {
         }
 
         // ── 上限：置顶 / 文件夹 ───────────────────────────────
-        if (Anchor.ENABLE_PIN_LIMIT) {
-            if (pg != null) pg.begin(HookPoint.PIN_LIMIT);
-            if (r.limitLoaderMethods.isEmpty()) {
-                if (pg != null) pg.miss(HookPoint.PIN_LIMIT, "loadConfig 未命中");
-            } else if (pg != null) {
-                pg.ok(HookPoint.PIN_LIMIT, "loadConfig 返回后按值抬升 · 特征值含 100");
-            }
+        if (pg != null) pg.begin(HookPoint.PIN_LIMIT);
+        if (r.limitLoaderMethods.isEmpty()) {
+            if (pg != null) pg.miss(HookPoint.PIN_LIMIT, "loadConfig 未命中");
         } else if (pg != null) {
-            pg.disabled(HookPoint.PIN_LIMIT, "开关关闭");
+            pg.ok(HookPoint.PIN_LIMIT, "loadConfig 返回后按值抬升 · 特征值含 100");
         }
 
-        if (Anchor.ENABLE_FOLDER_LIMIT) {
-            if (pg != null) pg.begin(HookPoint.FOLDER_LIMIT);
-            if (r.limitLoaderMethods.isEmpty()) {
-                if (pg != null) pg.miss(HookPoint.FOLDER_LIMIT, "loadConfig 未命中");
-            } else if (pg != null) {
-                pg.ok(HookPoint.FOLDER_LIMIT, "loadConfig 返回后按值抬升 · 特征值含 30");
-            }
+        if (pg != null) pg.begin(HookPoint.FOLDER_LIMIT);
+        if (r.limitLoaderMethods.isEmpty()) {
+            if (pg != null) pg.miss(HookPoint.FOLDER_LIMIT, "loadConfig 未命中");
         } else if (pg != null) {
-            pg.disabled(HookPoint.FOLDER_LIMIT, "开关关闭");
+            pg.ok(HookPoint.FOLDER_LIMIT, "loadConfig 返回后按值抬升 · 特征值含 30");
         }
 
         // ── 频道/群组受限标记 ─────────────────────────────────
-        if (Anchor.ENABLE_PREMIUM_CONTENT) {
-            if (pg != null) pg.begin(HookPoint.PREMIUM_CONTENT);
-            r.restrictedMethods = pickDeserializersOf(b, Anchor.RESTRICTED_MODELS);
-            if (pg != null) {
-                if (r.restrictedMethods.isEmpty()) {
-                    pg.miss(HookPoint.PREMIUM_CONTENT, "TL_channel/TL_chat 上没有 TLdeserialize");
-                } else {
-                    pg.ok(HookPoint.PREMIUM_CONTENT,
-                            names(r.restrictedMethods) + " · 清受限标记（内容仍由服务端决定）");
-                }
+        if (pg != null) pg.begin(HookPoint.PREMIUM_CONTENT);
+        r.restrictedMethods = pickDeserializersOf(b, Anchor.RESTRICTED_MODELS);
+        if (pg != null) {
+            if (r.restrictedMethods.isEmpty()) {
+                pg.miss(HookPoint.PREMIUM_CONTENT, "TL_channel/TL_chat 上没有 TLdeserialize");
+            } else {
+                pg.ok(HookPoint.PREMIUM_CONTENT,
+                        names(r.restrictedMethods) + " · 清受限标记（内容仍由服务端决定）");
             }
-        } else if (pg != null) {
-            pg.disabled(HookPoint.PREMIUM_CONTENT, "开关关闭");
         }
 
         // ── 剩下三项：由会员解锁覆盖 ───────────────────────────
-        if (pg != null) {
-            // 这三项的会员限制就是"读 premium 字段的判定"，随会员解锁一起生效
-            pg.ok(HookPoint.TRANSCRIBE, "随会员解锁生效（判定已 hook）");
-            pg.ok(HookPoint.TRANSLATE, "随会员解锁生效（判定已 hook）");
-            pg.ok(HookPoint.BUBBLES, "随会员解锁生效（判定已 hook）");
-        }
+        if (pg != null) markMemberLinked(pg);
 
         L.i(TAG, "resolved: " + r.summary());
         return r;
     }
 
-    private static void disabled(AdaptProgress pg, HookPoint p, boolean enabled, String reason) {
-        if (enabled) return;
-        pg.disabled(p, reason);
+    /**
+     * 语音转文字 / 翻译 / 聊天气泡：会员限制读的就是 premium 判定，
+     * 会员开关一关，这三项跟着没。缓存路径也要标对，否则报告会自相矛盾。
+     */
+    public static void markMemberLinked(AdaptProgress pg) {
+        boolean on = Prefs.on(Prefs.K_PREMIUM);
+        String ok = "随会员解锁生效（判定已 hook）";
+        String off = "会员解锁已关闭";
+        if (on) {
+            pg.ok(HookPoint.TRANSCRIBE, ok);
+            pg.ok(HookPoint.TRANSLATE, ok);
+            pg.ok(HookPoint.BUBBLES, ok);
+        } else {
+            pg.disabled(HookPoint.TRANSCRIBE, off);
+            pg.disabled(HookPoint.TRANSLATE, off);
+            pg.disabled(HookPoint.BUBBLES, off);
+        }
     }
 
-    /** 兼容旧调用点。 */
-    public Resolved resolve() {
-        return resolve(null);
+    /** 发送层共同的落点，按开关标 ok / disabled。 */
+    private static void markSendPoint(AdaptProgress pg, HookPoint p, String key,
+                                      String okDetail, String offReason) {
+        if (Prefs.on(key)) pg.ok(p, okDetail);
+        else pg.disabled(p, offReason);
     }
 
     // ══════════════════════════════════════════════════════════════
@@ -410,20 +405,27 @@ public final class Engine {
         }
     }
 
-    /** 防撤回：入站删除更新的 readParams。 */
+    /**
+     * 防撤回：入站删除更新的 readParams。
+     * 普通会话走 updateDeleteMessages，频道/超级群走 updateDeleteChannelMessages，
+     * 两个类都挂上，否则频道里的撤回会漏。
+     */
     private List<MethodData> pickAntiDelete(DexKitBridge b) {
-        try {
-            MethodDataList list = b.findMethod(FindMethod.create()
-                    .searchPackages(Collections.singletonList(TGNAT))
-                    .matcher(MethodMatcher.create()
-                            .declaredClass(ClassMatcher.create()
-                                    .className(Anchor.ANTI_DELETE_UPDATE))
-                            .name("readParams")));
-            return list == null ? Collections.<MethodData>emptyList() : new ArrayList<>(list);
-        } catch (Throwable t) {
-            L.w(TAG, "pickAntiDelete 失败: " + t);
-            return Collections.emptyList();
+        List<MethodData> out = new ArrayList<>();
+        for (String cls : new String[]{
+                Anchor.ANTI_DELETE_UPDATE, Anchor.ANTI_DELETE_CHANNEL_UPDATE}) {
+            try {
+                MethodDataList list = b.findMethod(FindMethod.create()
+                        .searchPackages(Collections.singletonList(TGNAT))
+                        .matcher(MethodMatcher.create()
+                                .declaredClass(ClassMatcher.create().className(cls))
+                                .name("readParams")));
+                if (list != null) out.addAll(list);
+            } catch (Throwable t) {
+                L.w(TAG, "pickAntiDelete(" + cls + ") 失败: " + t);
+            }
         }
+        return out;
     }
 
     /**

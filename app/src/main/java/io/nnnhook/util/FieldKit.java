@@ -4,7 +4,11 @@ import io.nnnhook.core.Anchor;
 
 import java.lang.reflect.Field;
 import java.lang.reflect.Modifier;
+import java.util.Collection;
 import java.util.Locale;
+import java.util.Map;
+import java.util.Optional;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * 字段操作工具。
@@ -20,6 +24,14 @@ public final class FieldKit {
     private static final String[] HINTS = {
             "premium", "vip", "subscri", "ispro", "paid"
     };
+
+    /**
+     * 字段查找缓存。反序列化路径上 SponsoredHook / RestrictionHook / AntiDeleteHook
+     * 每个对象都要找字段，走 getDeclaredField 每次都会抛 NoSuchFieldException 再回退，
+     * 在消息刷屏时是实打实的开销。字段集合在类加载后不再变化，按 Class 缓存即可。
+     */
+    private static final Map<Class<?>, Map<String, Optional<Field>>> FIELD_CACHE =
+            new ConcurrentHashMap<>();
 
     private FieldKit() {}
 
@@ -107,8 +119,16 @@ public final class FieldKit {
         return false;
     }
 
-    /** 在类层级上按名字找字段，找不到返回 null。 */
+    /** 在类层级上按名字找字段，找不到返回 null。结果按类缓存。 */
     public static Field find(Class<?> c, String name) {
+        if (c == null || name == null) return null;
+        return FIELD_CACHE
+                .computeIfAbsent(c, k -> new ConcurrentHashMap<>())
+                .computeIfAbsent(name, n -> Optional.ofNullable(lookup(c, n)))
+                .orElse(null);
+    }
+
+    private static Field lookup(Class<?> c, String name) {
         Class<?> cur = c;
         while (cur != null && cur != Object.class) {
             try {
@@ -124,22 +144,26 @@ public final class FieldKit {
         return null;
     }
 
-    /** 按类型找第一个匹配的字段。 */
-    public static Field findByType(Class<?> c, Class<?> type) {
-        Class<?> cur = c;
-        while (cur != null && cur != Object.class) {
-            try {
-                for (Field f : cur.getDeclaredFields()) {
-                    if (f.getType() == type) {
-                        f.setAccessible(true);
-                        return f;
-                    }
-                }
-            } catch (Throwable ignore) {
-                // 继续往父类找
-            }
-            cur = cur.getSuperclass();
+    /**
+     * 把对象上的某个集合字段清空。字段可能是 final，直接对容器 clear。
+     * 赞助消息与撤回更新都要做这件事，放在这里避免两份重复实现。
+     *
+     * @return 真的清掉了内容才返回 true
+     */
+    public static boolean clearCollection(Object target, String fieldName) {
+        if (target == null) return false;
+        Field f = find(target.getClass(), fieldName);
+        if (f == null) return false;
+        try {
+            Object v = f.get(target);
+            if (!(v instanceof Collection)) return false;
+            Collection<?> c = (Collection<?>) v;
+            if (c.isEmpty()) return false;
+            c.clear();
+            return true;
+        } catch (Throwable t) {
+            return false;
         }
-        return null;
     }
+
 }

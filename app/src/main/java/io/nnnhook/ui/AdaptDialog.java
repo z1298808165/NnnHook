@@ -31,14 +31,12 @@ public final class AdaptDialog {
 
     private static volatile boolean shown;
     private static AdaptProgress pendingProgress;
-    private static boolean pendingFromCache;
     private static boolean attached;
 
     private AdaptDialog() {}
 
-    public static void attach(XposedModule module, AdaptProgress pg, boolean fromCache) {
+    public static void attach(XposedModule module, AdaptProgress pg) {
         pendingProgress = pg;
-        pendingFromCache = fromCache;
         if (attached) return;
 
         try {
@@ -94,9 +92,7 @@ public final class AdaptDialog {
             box.addView(tv);
 
             new AlertDialog.Builder(a)
-                    .setTitle(pendingFromCache
-                            ? "NnnHook · 使用缓存适配"
-                            : "NnnHook · 适配完成")
+                    .setTitle("NnnHook · 适配完成")
                     .setView(box)
                     .setPositiveButton("知道了", null)
                     .show();
@@ -105,27 +101,14 @@ public final class AdaptDialog {
         }
     }
 
-    /** 拿最近 resume 的 Activity（备用入口：hook 里取不到 this 时用）。 */
-    @android.annotation.SuppressLint("PrivateApi")
-    static Activity currentActivity() {
-        try {
-            Class<?> at = Class.forName("android.app.ActivityThread");
-            Object thread = at.getMethod("currentActivityThread").invoke(null);
-            Object records = at.getDeclaredField("mActivities").get(thread);
-            if (!(records instanceof java.util.Map)) return null;
-            for (Object rec : ((java.util.Map<?, ?>) records).values()) {
-                if (rec == null) continue;
-                java.lang.reflect.Field fa = rec.getClass().getDeclaredField("activity");
-                fa.setAccessible(true);
-                Object act = fa.get(rec);
-                if (act instanceof Activity) {
-                    Activity a = (Activity) act;
-                    if (!a.isFinishing()) return a;
-                }
-            }
-        } catch (Throwable t) {
-            L.w(TAG, "currentActivity 失败: " + t);
-        }
-        return null;
+    /**
+     * 热重载后调用：框架已经把旧 hook（包括我们挂的 Activity.onCreate）丢掉了，
+     * attached 若不复位，下次真正需要重新适配时就再也不会弹窗。
+     * shown 保持不动 —— 弹过就是弹过了。
+     */
+    public static void reset() {
+        attached = false;
+        pendingProgress = null;
+        L.i(TAG, "热重载后复位，下次适配可重新挂载");
     }
 }

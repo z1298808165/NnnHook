@@ -47,6 +47,9 @@ public enum HookPoint {
     /** 截图提示：不发截图通知。 */
     SCREENSHOT("screenshot", "截图提示", "TL_messages_sendScreenshotNotification 出站拦截"),
 
+    /** 输入中状态：不发 typing 上报。 */
+    TYPING("typing", "输入中", "TL_messages_setTyping 出站拦截"),
+
     /** 反删除/防撤回：保留被删消息。 */
     ANTI_DELETE("anti_delete", "防撤回", "入站 deleteMessages 更新拦截"),
 

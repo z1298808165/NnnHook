@@ -5,6 +5,7 @@ import io.nnnhook.core.AdaptProgress;
 import io.nnnhook.core.Anchor;
 import io.nnnhook.core.Engine;
 import io.nnnhook.core.HookPoint;
+import io.nnnhook.core.Prefs;
 import io.nnnhook.core.Resolved;
 import io.nnnhook.hook.Hooks;
 import io.nnnhook.ui.AdaptDialog;
@@ -54,6 +55,10 @@ public final class Entry extends XposedModule {
     private volatile String pendingPkg;
     private volatile List<String> pendingSpecs;
 
+    /** 上一次适配的包与 ClassLoader。热重载后要靠它们重装 hook。 */
+    private volatile String lastPkg;
+    private volatile ClassLoader lastCl;
+
     @Override
     public void onModuleLoaded(@NonNull XposedModuleInterface.ModuleLoadedParam param) {
         L.i(TAG, "onModuleLoaded api=" + getApiVersion()
@@ -67,7 +72,7 @@ public final class Entry extends XposedModule {
     public void onPackageLoaded(@NonNull XposedModuleInterface.PackageLoadedParam param) {
         if (!Anchor.supports(param.getPackageName())) return;
         adapt(param.getPackageName(), param.getDefaultClassLoader(),
-                "loaded", param.isFirstPackage());
+                "loaded", param.isFirstPackage(), true);
     }
 
     @Override
@@ -78,20 +83,98 @@ public final class Entry extends XposedModule {
             flushCache();
             return;
         }
-        adapt(param.getPackageName(), param.getClassLoader(), "ready", param.isFirstPackage());
+        adapt(param.getPackageName(), param.getClassLoader(), "ready", param.isFirstPackage(), true);
     }
 
     @Override
     public boolean onHotReloading(@NonNull XposedModuleInterface.HotReloadingParam param) {
         L.i(TAG, "onHotReloading, old handles will be dropped");
         installed = false;
+        // 旧 hook 会被框架丢弃，弹窗挂载点也要复位，否则下次适配不会弹
+        AdaptDialog.reset();
+        // 框架可能换一个新实例来做重载，lastPkg 会是 null；用 App context 兜底。
+        String pkg = lastPkg;
+        if (pkg == null) {
+            Context ctx = appContext();
+            if (ctx != null) pkg = ctx.getPackageName();
+        }
+        if (pkg == null || !Anchor.supports(pkg)) {
+            L.w(TAG, "onHotReloading 拿不到目标包名，拒绝重载（保持旧 hook）");
+            return false;
+        }
+        // 把包名塞进状态下发给 onHotReloaded，跨实例也能拿到
+        param.setSavedInstanceState(pkg);
         return true;
+    }
+
+    /**
+     * 热重载完成。
+     *
+     * 框架只调用这一个回调，**不会**重走 onPackageLoaded/onPackageReady，
+     * 旧 hook 又已经被丢掉了 —— 所以必须在这里自己重装，否则热重载之后
+     * 所有功能会静默失效（这是最容易踩的坑，别省这段）。
+     */
+    @Override
+    public void onHotReloaded(@NonNull XposedModuleInterface.HotReloadedParam param) {
+        Object saved = param.getSavedInstanceState();
+        String pkg = saved instanceof String ? (String) saved : lastPkg;
+
+        ClassLoader cl = lastCl;
+        if (cl == null) {
+            Context ctx = appContext();
+            if (ctx != null) {
+                if (pkg == null) pkg = ctx.getPackageName();
+                cl = ctx.getClassLoader();
+            }
+        }
+        if (pkg == null || cl == null) {
+            L.w(TAG, "onHotReloaded 但拿不到 pkg/ClassLoader，跳过重装");
+            return;
+        }
+        L.i(TAG, "onHotReloaded, reinstalling for " + pkg);
+        try {
+            // 不弹适配窗：热重载是用户主动点的开关，不需要再看一遍报告
+            adapt(pkg, cl, "hotreload", false, false);
+        } catch (Throwable t) {
+            L.e(TAG, "热重载后重装失败", t);
+        }
     }
 
     // ══════════════════════════════════════════════════════════════
 
-    private void adapt(String pkg, ClassLoader cl, String phase, boolean firstPackage) {
+    /**
+     * 读模块 App 写下的开关。
+     *
+     * 走 LSPosed 的 remote preferences：模块 App 侧用 XposedService 写同一份，
+     * 目标进程用 getRemotePreferences 只读。拿不到（框架没给、key 不存在）就用默认值，
+     * 绝不让配置问题把 hook 装崩。
+     */
+    private void loadPrefs() {
+        try {
+            Prefs.load(getRemotePreferences(Prefs.GROUP));
+            L.i(TAG, "prefs: " + Prefs.dump());
+        } catch (Throwable t) {
+            Prefs.load(null);
+            L.w(TAG, "读不到 remote preferences，用默认值: " + t);
+        }
+    }
+
+    /** 适配报告弹窗是否允许。开关在设置里，默认开。 */
+    private void attachDialog(boolean show) {
+        if (show && Prefs.on(Prefs.K_ADAPT_DIALOG)) {
+            AdaptDialog.attach(this, progress);
+        } else {
+            L.i(TAG, "适配报告弹窗已关闭，结果只写日志");
+        }
+    }
+
+    private void adapt(String pkg, ClassLoader cl, String phase, boolean firstPackage,
+                       boolean showDialog) {
         L.i(TAG, "target hit: " + pkg + " phase=" + phase + " first=" + firstPackage);
+        lastPkg = pkg;
+        lastCl = cl;
+        // 开关快照要在装 hook 之前就位：Hooks 全程读 Prefs
+        loadPrefs();
         progress.reset(pkg);
 
         // 用 system context 取 PackageManager（app context 这一阶段还没创建）；
@@ -122,7 +205,7 @@ public final class Entry extends XposedModule {
             if (r.isEmpty()) {
                 L.w(TAG, phase + " 阶段没有可信落点，模块保持 inert");
                 progress.log();
-                AdaptDialog.attach(this, progress, false);
+                attachDialog(showDialog);
                 return;
             }
             Hooks.install(this, r, progress);
@@ -137,7 +220,7 @@ public final class Entry extends XposedModule {
                 pendingSpecs = specs;
                 L.i(TAG, "缓存路径不可用，留到 onPackageReady 再写");
             }
-            AdaptDialog.attach(this, progress, false);
+            attachDialog(showDialog);
         } catch (Throwable t) {
             // 识别期异常不允许打断宿主进程启动
             L.e(TAG, "bootstrap failed at " + phase, t);
@@ -184,10 +267,6 @@ public final class Entry extends XposedModule {
                 r.sendRequestHooks.add(m);
             } else if ("delete".equals(kind)) {
                 r.antiDeleteHooks.add(m);
-            } else if ("pinlimit".equals(kind)) {
-                r.pinLimitHooks.add(m);
-            } else if ("folderlimit".equals(kind)) {
-                r.folderLimitHooks.add(m);
             } else if ("loader".equals(kind)) {
                 r.limitLoaderHooks.add(m);
             } else if ("restrict".equals(kind)) {
@@ -230,14 +309,6 @@ public final class Entry extends XposedModule {
             out.add("loader|" + TypeNames.spec(
                     d.getClassName(), d.getName(), d.getParamTypeNames()));
         }
-        for (org.luckypray.dexkit.result.MethodData d : r.pinLimitMethods) {
-            out.add("pinlimit|" + TypeNames.spec(
-                    d.getClassName(), d.getName(), d.getParamTypeNames()));
-        }
-        for (org.luckypray.dexkit.result.MethodData d : r.folderLimitMethods) {
-            out.add("folderlimit|" + TypeNames.spec(
-                    d.getClassName(), d.getName(), d.getParamTypeNames()));
-        }
         return out;
     }
 
@@ -252,22 +323,24 @@ public final class Entry extends XposedModule {
                         + " 判定（缓存）");
         boolean send = !r.sendRequestHooks.isEmpty();
         boolean del = !r.antiDeleteHooks.isEmpty();
-        boolean pin = !r.pinLimitHooks.isEmpty();
-        boolean folder = !r.limitLoaderHooks.isEmpty() || !r.folderLimitHooks.isEmpty();
+        boolean limit = !r.limitLoaderHooks.isEmpty();
 
         for (HookPoint p : HookPoint.values()) {
             if (p == HookPoint.BRIDGE || p == HookPoint.PREMIUM_DESER) continue;
             // 下面这些由 Hooks.install 写真实结果
             if (p == HookPoint.PREMIUM_FIELD) continue;
-            if (p == HookPoint.SPONSORED && Anchor.ENABLE_SPONSORED) continue;
+            if (p == HookPoint.SPONSORED && Prefs.on(Prefs.K_SPONSORED)) continue;
             if (send && (p == HookPoint.READ_RECEIPT || p == HookPoint.ONLINE_STATUS
-                    || p == HookPoint.SCREENSHOT)) continue;
+                    || p == HookPoint.SCREENSHOT || p == HookPoint.TYPING)) continue;
             if (del && p == HookPoint.ANTI_DELETE) continue;
-            if (pin && p == HookPoint.PIN_LIMIT) continue;
-            if (folder && p == HookPoint.FOLDER_LIMIT) continue;
+            if (limit && (p == HookPoint.PIN_LIMIT || p == HookPoint.FOLDER_LIMIT)) continue;
             if (!r.restrictedHooks.isEmpty() && p == HookPoint.PREMIUM_CONTENT) continue;
+            // 这三项不看落点、只看会员开关，交给 markMemberLinked 统一标
+            if (p == HookPoint.TRANSCRIBE || p == HookPoint.TRANSLATE
+                    || p == HookPoint.BUBBLES) continue;
             progress.disabled(p, "缓存模式，未重新探测");
         }
+        Engine.markMemberLinked(progress);
     }
 
     @android.annotation.SuppressLint("PrivateApi")

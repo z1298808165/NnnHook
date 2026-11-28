@@ -87,6 +87,15 @@ dependencies {
     // libxposed API 102：编译期可见，运行时由 LSPosed 注入
     compileOnly("io.github.libxposed:api:102.0.0")
 
+    // libxposed service：模块 App 侧与框架通信，用来把开关写进 remote preferences，
+    // 目标进程用 XposedModule#getRemotePreferences 读同一份。必须打进 APK。
+    //
+    // 用本地 aar 而不是 maven 坐标：service:102.0.0 的 aar-metadata 要求
+    // compileSdk >= 37，而 AGP 8.7.3 只认到 36。本地 aar 不走 AAR metadata 校验，
+    // aar 里的 XposedProvider 仍会正常合并进 manifest。
+    implementation(files("libs/service-102.0.0.aar"))
+    implementation(files("libs/interface-102.0.0.aar"))
+
     // DexKit：必须打进 APK，aar 内含 libdexkit.so
     implementation("org.luckypray:dexkit:2.0.5")
 

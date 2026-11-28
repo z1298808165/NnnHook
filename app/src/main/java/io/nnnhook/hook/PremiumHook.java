@@ -1,6 +1,7 @@
 package io.nnnhook.hook;
 
 import io.nnnhook.core.Anchor;
+import io.nnnhook.core.Prefs;
 import io.nnnhook.util.FieldKit;
 import io.nnnhook.util.L;
 
@@ -40,6 +41,10 @@ public final class PremiumHook {
      */
     public static int install(XposedModule module, List<Method> exits, List<Method> flags,
                               Set<Method> seen, AtomicInteger hits) {
+        if (!Prefs.on(Prefs.K_PREMIUM)) {
+            L.i(TAG, "会员解锁已关闭，跳过");
+            return 0;
+        }
         int hooked = 0;
 
         for (Method m : exits) {

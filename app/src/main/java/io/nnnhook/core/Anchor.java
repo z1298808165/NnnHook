@@ -1,12 +1,9 @@
 package io.nnnhook.core;
 
-import io.nnnhook.ui.AdaptDialog;
-
-import java.util.List;
-import java.util.Locale;
-
 /**
- * 全部锚点定义 + 每个 API 点的开关。换 Nnngram 版本时，主要改这个文件。
+ * 全部锚点定义。换 Nnngram 版本时，主要改这个文件。
+ *
+ * 功能开关不在这里 —— 它们在 {@link Prefs}，运行期可改；这里只放"落点怎么找"。
  *
  * 设计铁律：
  *   1. 优先用"混淆动不了"的东西：TL 类的类名、字段名、TL 生成方法名
@@ -40,8 +37,11 @@ public final class Anchor {
     /**
      * 锚点版本。**改任何锚点都必须 +1**，否则目标端的适配缓存不会失效，
      * 用户会继续用旧落点。缓存指纹里带了这一项。
+     *
+     * rev11：防撤回从 1 个类扩到 2 个（补 updateDeleteChannelMessages），
+     *        落点集合变了，必须让旧缓存失效。
      */
-    public static final int ANCHOR_REV = 10;
+    public static final int ANCHOR_REV = 11;
 
     /**
      * 作用域。只列要适配的分支，官方 org.telegram.messenger 不在此列。
@@ -58,6 +58,11 @@ public final class Anchor {
             if (s.equals(pkg)) return true;
         }
         return false;
+    }
+
+    /** 作用域包名，设置页用来找运行中的目标进程。 */
+    public static String[] scope() {
+        return SCOPE.clone();
     }
 
     // ══════════════════════════════════════════════════════════════
@@ -101,7 +106,7 @@ public final class Anchor {
      */
     public static final boolean ENABLE_SHAPE_PREMIUM = true;
 
-    /** 判定方法读的那个字段名。 */
+    /** 判定方法读的那个字段名。Engine 用它筛"读 premium 的无参 boolean"。 */
     public static final String PREMIUM_FIELD_READ = "premium";
 
     /**
@@ -110,58 +115,9 @@ public final class Anchor {
     public static final int PREMIUM_ARG_COUNT = 0;
     public static final String PREMIUM_RET_TYPE = "boolean";
 
-    // ══════════════════════════════════════════════════════════════
-    // 上限 / 隐私：当前版本无可靠锚点，默认关闭
-    // ══════════════════════════════════════════════════════════════
-
-    /** 上限类。四组字符串 + (int,0参) 交叉实测全部 0 命中，见类注释。 */
-    public static final boolean ENABLE_LIMIT = false;
-
-    /** 已读上报。readHistory/readMessages/markAsRead 全 0 命中，见类注释。 */
-    public static final boolean ENABLE_PRIVACY = false;
-
-    public static final String[] LIMIT_STRINGS = {
-            "pinned_messages",
-            "pin_limit",
-            "pinned_dialogs",
-            "folder_limit",
-            "dialog_filters",
-    };
-
-    public static final String LIMIT_RET_TYPE = "int";
-
-    private static final String[] LIMIT_HINTS = {
-            "limit", "pinned", "pin", "folder", "filter", "max",
-    };
-
-    public static final String[] READ_STRINGS = {
-            "messages.readHistory",
-            "messages.readMentions",
-            "updateRead",
-            "readHistory",
-    };
-
-    public static final String READ_RET_TYPE = "void";
-
-    private static final String[] READ_OPS = {
-            "readhistory", "readmentions", "updateread",
-    };
-
-    /**
-     * 泛词锚点。这类词在 UI 文案、序列化、日志里到处出现，
-     * 命中它只能说明"沾边"，不足以支撑一个 hook 落点。
-     */
-    private static final String[] WEAK_ANCHORS = {
-            "premium", "readHistory", "updateRead",
-    };
-
-    public static boolean isWeakAnchor(String anchor) {
-        if (anchor == null) return true;
-        for (String w : WEAK_ANCHORS) {
-            if (w.equals(anchor)) return true;
-        }
-        return false;
-    }
+    // 上限 / 已读上报没有可用的字符串锚点：这几组字符串在 dex 里全部 0 命中
+    // （见类注释），所以不存在"用字符串找落点"这条路。上限改走 loadConfig 返回后
+    // 抬字段，已读改走出站拦截，两者都不需要字符串匹配。
 
     // ══════════════════════════════════════════════════════════════
     // 广告 / 赞助
@@ -178,8 +134,6 @@ public final class Anchor {
     public static final String SPONSORED_MSGS =
             "org.telegram.tgnet.TLRPC$messages_SponsoredMessages";
 
-    public static final boolean ENABLE_SPONSORED = true;
-
     // ══════════════════════════════════════════════════════════════
     // 发送层拦截（已读回执 / 在线状态 / 截图提示）
     // ══════════════════════════════════════════════════════════════
@@ -191,26 +145,15 @@ public final class Anchor {
     public static final String CONNECTIONS_MANAGER = "org.telegram.tgnet.ConnectionsManager";
     public static final String SEND_REQUEST = "sendRequest";
 
-    /** 发出去会被丢弃的请求类。注意目标里有两套命名空间（TLRPC$ 与 tl.TL_xxx$）。 */
-    public static final String[] BLOCKED_REQUESTS = {
-            // 已读回执
-            "org.telegram.tgnet.TLRPC$TL_messages_readHistory",
-            "org.telegram.tgnet.TLRPC$TL_channels_readHistory",
-            // 在线状态
-            "org.telegram.tgnet.tl.TL_account$updateStatus",
-            // 截图提示
-            "org.telegram.tgnet.TLRPC$TL_messages_sendScreenshotNotification",
-    };
+    // 会被拦的请求类就是下面这 4 个 REQ_*；判断走 {@link #blockRequest(String)}，
+    // 逐项受 {@link Prefs} 的开关控制，不再单独维护一张表（那样容易和开关脱节）。
 
     public static final String REQ_READ = "org.telegram.tgnet.TLRPC$TL_messages_readHistory";
     public static final String REQ_READ_CHANNEL = "org.telegram.tgnet.TLRPC$TL_channels_readHistory";
     public static final String REQ_ONLINE = "org.telegram.tgnet.tl.TL_account$updateStatus";
     public static final String REQ_SCREENSHOT =
             "org.telegram.tgnet.TLRPC$TL_messages_sendScreenshotNotification";
-
-    public static final boolean ENABLE_READ_RECEIPT = true;
-    public static final boolean ENABLE_ONLINE_STATUS = true;
-    public static final boolean ENABLE_SCREENSHOT = true;
+    public static final String REQ_TYPING = "org.telegram.tgnet.TLRPC$TL_messages_setTyping";
 
     // ══════════════════════════════════════════════════════════════
     // 防撤回
@@ -219,11 +162,15 @@ public final class Anchor {
     /**
      * 入站删除更新。实测在 `org.telegram.tgnet.tl` 命名空间下（不是 TLRPC$），
      * 把它的 messages(id 列表) 清空，后续处理就找不到要删的 id，消息留在界面上。
+     *
+     * 两个都要拦：`updateDeleteMessages` 管普通会话，`updateDeleteChannelMessages`
+     * 管频道/超级群 —— 只拦前者的话，频道里的撤回照样生效。
      */
     public static final String ANTI_DELETE_UPDATE =
             "org.telegram.tgnet.tl.TL_update$TL_updateDeleteMessages";
 
-    public static final boolean ENABLE_ANTI_DELETE = true;
+    public static final String ANTI_DELETE_CHANNEL_UPDATE =
+            "org.telegram.tgnet.tl.TL_update$TL_updateDeleteChannelMessages";
 
     // ══════════════════════════════════════════════════════════════
     // 上限（置顶 / 文件夹）
@@ -260,28 +207,20 @@ public final class Anchor {
      */
     public static final int[] LIMIT_FEATURE_VALUES = {30, 100};
 
-    /** 文件夹上限：特征值 30 的那批字段。 */
-    public static final boolean ENABLE_FOLDER_LIMIT = true;
-
-    /** 置顶上限：特征值 100 的那批字段。 */
-    public static final boolean ENABLE_PIN_LIMIT = true;
-
     /** 诊断开关：定位混淆字段用，定位完关掉。 */
     public static final boolean DIAG_LIMIT_FIELDS = false;
 
     // ══════════════════════════════════════════════════════════════
-    // 其余功能开关
+    // 其余功能
     // ══════════════════════════════════════════════════════════════
     //
-    // 全部默认关闭，每一项后面写的是这一版实测到的事实，不是"没时间做"。
-    // 落点补上后把对应开关置 true，代码路径已经就位。
+    // 开关统一在 Prefs；这里只留落点与实测事实。
 
     /**
-     * 频道/群组会员专属标记。
+     * 频道/群组"会员专属"标记的落点说明。
      * 客户端这一半可做：清掉 restricted 标记与 restriction_reason，界面不再提示受限；
      * 内容本身是否下发由服务端账号策略决定，客户端拿不到就是拿不到。
      */
-    public static final boolean ENABLE_PREMIUM_CONTENT = true;
 
     /**
      * 受限标记所在的 TL 模型。
@@ -293,77 +232,39 @@ public final class Anchor {
             "org.telegram.tgnet.TLRPC$Chat",
     };
 
-    /** 语音转文字：转写结果由服务端产出；入口本身已随会员解锁放开（membership 判定已 hook）。 */
-    public static final boolean ENABLE_TRANSCRIBE = false;
-
-    /** 翻译：Nnngram 走自建翻译服务，会员限制由 premium 判定控制，已随会员解锁生效。 */
-    public static final boolean ENABLE_TRANSLATE = false;
-
-    /** 聊天气泡：Nnngram 自带气泡选择，纯资源层；随会员解锁放开。 */
-    public static final boolean ENABLE_BUBBLES = false;
+    // 语音转文字 / 翻译 / 聊天气泡没有独立开关：它们的会员限制读的就是 premium 判定，
+    // 会员一解开就跟着开，单独 hook 没有额外收益。
 
     // ══════════════════════════════════════════════════════════════
     // 适配反馈
     // ══════════════════════════════════════════════════════════════
 
-    /**
-     * 适配完成后在目标进程里弹一条 Toast 汇总。
-     * 默认关：已经有 Activity 上的适配弹窗（AdaptDialog），Toast 只在需要
-     * "界面之外也能看到"时打开。
-     */
-    public static final boolean SHOW_ADAPT_TOAST = false;
-
     // ══════════════════════════════════════════════════════════════
     // 判定工具
     // ══════════════════════════════════════════════════════════════
 
-    public static boolean isReadOp(String methodName) {
-        if (methodName == null) return false;
-        String n = methodName.toLowerCase(Locale.ROOT);
-        for (String s : READ_OPS) {
-            if (n.equals(s)) return true;
-        }
+    /**
+     * 出站拦截的唯一判定入口。每一项都受 {@link Prefs} 的开关控制，
+     * 关掉的项原样放行（不再出现「常量改了但 BLOCKED_REQUESTS 还在拦」的死角）。
+     */
+    public static boolean blockRequest(String cls) {
+        if (cls == null) return false;
+        if (Prefs.on(Prefs.K_READ_RECEIPT)
+                && (REQ_READ.equals(cls) || REQ_READ_CHANNEL.equals(cls))) return true;
+        if (Prefs.on(Prefs.K_ONLINE_STATUS) && REQ_ONLINE.equals(cls)) return true;
+        if (Prefs.on(Prefs.K_SCREENSHOT) && REQ_SCREENSHOT.equals(cls)) return true;
+        if (Prefs.on(Prefs.K_TYPING) && REQ_TYPING.equals(cls)) return true;
         return false;
     }
 
-    public static boolean looksLikeLimit(String methodName, String className) {
-        String s = (methodName == null ? "" : methodName)
-                + ' ' + (className == null ? "" : className);
-        String lower = s.toLowerCase(Locale.ROOT);
-        for (String h : LIMIT_HINTS) {
-            if (lower.contains(h)) return true;
-        }
-        return false;
-    }
-
-    public static boolean hasTlParam(List<String> paramTypes) {
-        if (paramTypes == null) return false;
-        for (String p : paramTypes) {
-            if (p != null && p.contains("TLRPC")) return true;
-        }
-        return false;
-    }
-
-    // ══════════════════════════════════════════════════════════════
-    // 打分权重
-    // ══════════════════════════════════════════════════════════════
-
-    public static final class Score {
-        public static final int RET_MATCH = 50;
-        public static final int ARG_MATCH = 30;
-        public static final int CLASS_HINT = 20;
-        public static final int TL_DOMAIN = 25;
-        public static final int MULTI_ANCHOR = 15;
-        public static final int WEAK_ANCHOR = 5;
-
-        private Score() {}
-    }
-
-    public static final class MinScore {
-        /** 形状分 80 + 一个具体锚点 15 = 95。只命中泛词（85）进不来。 */
-        public static final int PREMIUM = 95;
-
-        private MinScore() {}
+    /** 当前生效的拦截项，供适配报告展示。 */
+    public static String blockSummary() {
+        StringBuilder sb = new StringBuilder();
+        if (Prefs.on(Prefs.K_READ_RECEIPT)) sb.append("已读 ");
+        if (Prefs.on(Prefs.K_ONLINE_STATUS)) sb.append("在线 ");
+        if (Prefs.on(Prefs.K_SCREENSHOT)) sb.append("截图 ");
+        if (Prefs.on(Prefs.K_TYPING)) sb.append("输入中 ");
+        return sb.length() == 0 ? "无（全部放行）" : sb.toString().trim();
     }
 
     private Anchor() {}

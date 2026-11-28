@@ -1,6 +1,7 @@
 package io.nnnhook.hook;
 
 import io.nnnhook.core.Anchor;
+import io.nnnhook.core.Prefs;
 import io.nnnhook.util.L;
 
 import java.lang.reflect.Field;
@@ -36,8 +37,12 @@ public final class LimitHook {
     private LimitHook() {}
 
     public static int install(XposedModule module, List<Method> loaders,
-                              Set<Method> seen, int[] featureValues,
-                              AtomicInteger lifted) {
+                              Set<Method> seen, AtomicInteger lifted) {
+        final int[] featureValues = effectiveFeatureValues();
+        if (featureValues.length == 0) {
+            L.i(TAG, "置顶/文件夹上限都已关闭，跳过");
+            return 0;
+        }
         int hooked = 0;
         for (Method m : loaders) {
             if (m == null) continue;
@@ -74,6 +79,19 @@ public final class LimitHook {
             }
         }
         return hooked;
+    }
+
+    /**
+     * 按开关挑特征值：30 → 文件夹上限，100 → 置顶上限（含文件夹内置顶）。
+     * 只开一项时只抬对应那一批，另一批保持服务端原值。
+     */
+    private static int[] effectiveFeatureValues() {
+        boolean pin = Prefs.on(Prefs.K_PIN_LIMIT);
+        boolean folder = Prefs.on(Prefs.K_FOLDER_LIMIT);
+        if (pin && folder) return Anchor.LIMIT_FEATURE_VALUES;
+        if (pin) return new int[]{100};
+        if (folder) return new int[]{30};
+        return new int[0];
     }
 
     /** 把值恰好等于特征值的 int 字段抬到 to。 */

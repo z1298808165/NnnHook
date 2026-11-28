@@ -1,5 +1,6 @@
 package io.nnnhook.hook;
 
+import io.nnnhook.core.Prefs;
 import io.nnnhook.util.FieldKit;
 import io.nnnhook.util.L;
 
@@ -36,6 +37,10 @@ public final class RestrictionHook {
 
     public static int install(XposedModule module, List<Method> deserializers,
                               Set<Method> seen, AtomicInteger cleaned) {
+        if (!Prefs.on(Prefs.K_PREMIUM_CONTENT)) {
+            L.i(TAG, "受限内容解锁已关闭，跳过");
+            return 0;
+        }
         int hooked = 0;
         for (Method m : deserializers) {
             if (m == null) continue;

@@ -17,8 +17,9 @@
 
 NnnHook 是一个面向 **Nnngram**（`xyz.nextalone.nnngram`，Telegram 分支）的 LSPosed 模块（API 102）。
 
-它做四件事：**解开本地会员权益**、**抬高置顶与文件夹上限**、**关掉已读 / 在线 / 截图 / 输入中
-这些状态上报**、**隐藏频道里的赞助消息**。全部在客户端完成，不发额外请求、不改协议。
+它做四件事：**解开本地会员权益**、**抬高置顶与文件夹上限**、**关掉在线 / 截图 / 输入中状态上报**
+、**隐藏频道里的赞助消息**。每一项都能在模块的**功能开关**页单独开关（含已读回执拦截，
+默认关闭 —— 理由见下）。全部在客户端完成，不发额外请求、不改协议。
 
 **适配不靠写死名字，靠推导。** 落点由 **DexKit** 在运行时从「TL 类名 + 字段名 + TL 生成方法名」
 重新推导，结果缓存进目标私有目录 —— 只要目标还遵循 Telegram 协议，锚点就成立，
@@ -33,7 +34,7 @@ NnnHook 是一个面向 **Nnngram**（`xyz.nextalone.nnngram`，Telegram 分支�
 ## 功能
 
 当前基线：目标 **v13.2.1-fb1b130 / code 1794670784**，三 dex 共 30.8 MB。
-真机实测 **`ok=14/14`、19 个 hook、`fail=0`、无崩溃**。
+真机实测 **`ok=14/14`、19 个 hook、`fail=0`、无崩溃**。功能开关见下一节。
 
 | 能力 | 状态 | 落点 / 依据 |
 |---|---|---|
@@ -42,11 +43,11 @@ NnnHook 是一个面向 **Nnngram**（`xyz.nextalone.nnngram`，Telegram 分支�
 | **会员解锁** | ✓ | 双路径：4 个反序列化出口把 `TLRPC$User.premium` 置 true；2 个「读 premium 的无参 boolean」钉成 true |
 | 受限内容解锁 | ✓ | `TLRPC$Chat` 的 3 个反序列化出口，清空 `restricted` / `restriction_reason` |
 | 隐藏赞助消息 | ✓ | `TLRPC$messages_SponsoredMessages` 反序列化后清空结果列表 |
-| 已读回执 | ✓ | `ConnectionsManager#sendRequest` 的 7 个重载中拦截 `messages_readHistory` |
-| 在线状态 | ✓ | 同上，拦截 `account.updateStatus` |
-| 截图通知 | ✓ | 同上，拦截 `messages.sendScreenshotNotification` |
-| 输入中状态 | ✓ | 同上，拦截 `messages_setTyping` 系列 |
-| 防撤回 | ✓ | `tl.TL_update$TL_updateDeleteMessages#readParams` |
+| 已读回执 | ○ | **默认关闭**。`readHistory` 是服务端权威的唯一入口，出站拦截会让本机置读、服务器记未读 —— 多设备必然不同步。要隐藏已读用账号隐私设置（见下） |
+| 在线状态 | ○ | **默认关闭**。拦截 `account.updateStatus` 会让服务器认为设备常在线，影响 push 与「最后在线」 |
+| 截图通知 | ✓ | 拦截 `messages.sendScreenshotNotification` |
+| 输入中状态 | ○ | **默认关闭**。拦截 `messages_setTyping`，属可观测行为，按需开 |
+| 防撤回 | ✓ | `TL_updateDeleteMessages` + `TL_updateDeleteChannelMessages` 的 `readParams` |
 | **置顶上限** | ✓ | `loadConfig` 里抹掉 `dialog_filters_limit_default` 的分支，特征值对齐 30 / 100 |
 | **文件夹上限** | ✓ | 与置顶同一落点 |
 | 版本自适应 | ✓ | 落点缓存按 `versionCode + 包名 + ANCHOR_REV` 三元组失效 |
@@ -54,6 +55,43 @@ NnnHook 是一个面向 **Nnngram**（`xyz.nextalone.nnngram`，Telegram 分支�
 
 三类「由会员状态连带」的项（语音转文字、动态封面、无限收藏）不做独立 hook —— 它们读的就是
 `User.premium`，会员一解开就跟着开。
+
+**已读回执为什么默认关。** `messages.readHistory` / `channels.readHistory` 是客户端告诉服务器
+「我在这个会话读到 max_id」的唯一途径。服务端收到后才更新 `read_inbox_max_id`，并用
+`updateReadHistoryInbox` 广播给本账号的其他在线设备。在 `sendRequest` 层丢弃这个请求，界面照样
+立刻变已读（本地乐观置读），但服务器一直记未读 —— 2 号设备拉到的就是未读，频道红点还会反复
+长回来。想隐藏已读就走 **设置 → 隐私和安全 → 已读回执**：那是服务端抑制对对方的
+`updateReadHistoryOutbox`，自己多设备之间的 Inbox 同步不受影响。
+
+> 顺带一句：官方那条开关是双向的，关掉之后你也看不到别人的已读。协议层面没有「我能看别人、
+> 别人看不到我」的口子，客户端的出站拦截也变不出这个能力，只能拿同步换。
+
+* * *
+
+## 功能开关
+
+模块 App 里有 **功能开关** 页（打开模块 → 「功能开关」）。每项独立开关，写入 LSPosed 的
+remote preferences，目标进程启动时读同一份快照。
+
+| 分组 | 开关 | 默认 | 说明 |
+|---|---|---|---|
+| 会员与内容 | 会员解锁 | 开 | `TLRPC$User.premium` 置 true |
+| | 受限内容解锁 | 开 | 清 `restricted` / `restriction_reason` |
+| | 隐藏赞助消息 | 开 | 清空 sponsored 列表 |
+| | 防撤回 | 开 | `updateDeleteMessages` + `updateDeleteChannelMessages` |
+| 隐私上报 | 已读回执拦截 | **关** | 开着会断多设备已读同步 |
+| | 在线状态拦截 | **关** | 开着服务器认为你常在线，可能影响 push |
+| | 截图提示拦截 | 开 | 不发截图通知 |
+| | 输入中拦截 | **关** | 不发 `setTyping` |
+| 上限 | 置顶上限 | 开 | 值 100 那批抬到 1000 |
+| | 文件夹上限 | 开 | 值 30 那批抬到 1000 |
+| 其他 | 适配报告弹窗 | 开 | 换版后弹一次落点清单 |
+
+**改动怎么生效。** 开关动完会立即尝试 hot reload：框架丢掉旧 hook、重新走模块入口，
+目标进程重新读一次快照。热重载不可用（目标没运行 / 框架不支持）就退化成下次冷启动生效，
+设置页会把结果显示出来。
+
+> 带 `:push` 之类的子进程也会一起重载，否则子进程还在跑旧开关。
 
 * * *
 

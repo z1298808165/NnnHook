@@ -6,7 +6,6 @@ import org.luckypray.dexkit.result.MethodData;
 
 import java.lang.reflect.Method;
 import java.util.ArrayList;
-import java.util.Collections;
 import java.util.List;
 
 /**
@@ -41,12 +40,6 @@ public final class Resolved {
     /** 防撤回：入站删除更新的 readParams。 */
     public List<MethodData> antiDeleteMethods = new ArrayList<>();
 
-    /** 置顶上限：读 pinned_dialogs_count_max 的方法。 */
-    public List<MethodData> pinLimitMethods = new ArrayList<>();
-
-    /** 文件夹上限：读 dialog_filters_* 的方法。 */
-    public List<MethodData> folderLimitMethods = new ArrayList<>();
-
     /** 受限标记清理：TLRPC$chat 的 TLdeserialize。 */
     public List<MethodData> restrictedMethods = new ArrayList<>();
     public List<Method> restrictedHooks = new ArrayList<>();
@@ -58,8 +51,6 @@ public final class Resolved {
     /** 缓存命中的直接落点（不做 MethodData → Method 转换）。 */
     public List<Method> sendRequestHooks = new ArrayList<>();
     public List<Method> antiDeleteHooks = new ArrayList<>();
-    public List<Method> pinLimitHooks = new ArrayList<>();
-    public List<Method> folderLimitHooks = new ArrayList<>();
 
     private List<Method> resolve(List<MethodData> data, List<Method> cached) {
         if (!cached.isEmpty()) return cached;
@@ -79,14 +70,6 @@ public final class Resolved {
         return resolve(antiDeleteMethods, antiDeleteHooks);
     }
 
-    public List<Method> pinLimitList() {
-        return resolve(pinLimitMethods, pinLimitHooks);
-    }
-
-    public List<Method> folderLimitList() {
-        return resolve(folderLimitMethods, folderLimitHooks);
-    }
-
     public List<Method> restrictedList() {
         return resolve(restrictedMethods, restrictedHooks);
     }
@@ -102,17 +85,8 @@ public final class Resolved {
     /** 本次结果是否来自缓存（跳过 DexKit 探测）。 */
     public boolean fromCache;
 
-    /** 会员判定方法。只有打开 Anchor.ENABLE_SHAPE_PREMIUM 时才可能非空。 */
-    public MethodData premiumFlag;
-
     /** TLRPC$User 上是否真的存在 boolean premium 字段（字段名是否保留原名）。 */
     public boolean premiumFieldPresent;
-
-    /** 上限类方法。Anchor.ENABLE_LIMIT 关闭时恒为空。 */
-    public List<MethodData> limits = Collections.emptyList();
-
-    /** 隐私上报类方法。Anchor.ENABLE_PRIVACY 关闭时恒为空。 */
-    public List<MethodData> reads = Collections.emptyList();
 
     public Resolved(String pkg, ClassLoader cl) {
         this.pkg = pkg;
@@ -124,18 +98,15 @@ public final class Resolved {
                 && sponsoredDeserializers.isEmpty()
                 && premiumHooks.isEmpty()
                 && sponsoredHooks.isEmpty()
-                && premiumFlag == null
                 && premiumFlagData.isEmpty()
                 && sendRequests.isEmpty()
                 && sendRequestHooks.isEmpty()
                 && antiDeleteMethods.isEmpty()
                 && antiDeleteHooks.isEmpty()
-                && pinLimitMethods.isEmpty()
-                && pinLimitHooks.isEmpty()
-                && folderLimitMethods.isEmpty()
-                && folderLimitHooks.isEmpty()
-                && limits.isEmpty()
-                && reads.isEmpty();
+                && limitLoaderMethods.isEmpty()
+                && limitLoaderHooks.isEmpty()
+                && restrictedMethods.isEmpty()
+                && restrictedHooks.isEmpty();
     }
 
     /** 把 MethodData 转成可 hook 的 Method，失败返回 null。 */
@@ -185,8 +156,9 @@ public final class Resolved {
     public String summary() {
         return "deser=" + userDeserializers.size()
                 + " sponsored=" + sponsoredDeserializers.size()
-                + " premium=" + (premiumFlag != null)
-                + " limit=" + limits.size()
-                + " privacy=" + reads.size();
+                + " premiumFlag=" + premiumFlagData.size()
+                + " send=" + sendRequests.size()
+                + " loader=" + limitLoaderMethods.size()
+                + " restricted=" + restrictedMethods.size();
     }
 }

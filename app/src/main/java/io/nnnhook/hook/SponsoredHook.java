@@ -1,11 +1,10 @@
 package io.nnnhook.hook;
 
+import io.nnnhook.core.Prefs;
 import io.nnnhook.util.FieldKit;
 import io.nnnhook.util.L;
 
-import java.lang.reflect.Field;
 import java.lang.reflect.Method;
-import java.util.Collection;
 import java.util.List;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -31,6 +30,10 @@ public final class SponsoredHook {
 
     public static int install(XposedModule module, List<Method> methods,
                               Set<Method> seen, AtomicInteger cleared) {
+        if (!Prefs.on(Prefs.K_SPONSORED)) {
+            L.i(TAG, "隐藏赞助已关闭，跳过");
+            return 0;
+        }
         int hooked = 0;
         for (Method m : methods) {
             if (m == null) continue;
@@ -42,7 +45,7 @@ public final class SponsoredHook {
             try {
                 module.hook(m).intercept(chain -> {
                     Object ret = chain.proceed();
-                    if (clearList(ret, "messages")) {
+                    if (FieldKit.clearCollection(ret, "messages")) {
                         int n = cleared.incrementAndGet();
                         if (n <= 3) {
                             L.i(TAG, "sponsored cleared on "
@@ -58,22 +61,5 @@ public final class SponsoredHook {
             }
         }
         return hooked;
-    }
-
-    /** 把对象的某个 List 字段清空。字段可能是 final，直接对容器 clear。 */
-    private static boolean clearList(Object target, String fieldName) {
-        if (target == null) return false;
-        Field f = FieldKit.find(target.getClass(), fieldName);
-        if (f == null) return false;
-        try {
-            Object v = f.get(target);
-            if (!(v instanceof Collection)) return false;
-            Collection<?> c = (Collection<?>) v;
-            if (c.isEmpty()) return false;
-            c.clear();
-            return true;
-        } catch (Throwable t) {
-            return false;
-        }
     }
 }

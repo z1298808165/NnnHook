@@ -1,11 +1,13 @@
 package io.nnnhook.ui;
 
 import io.nnnhook.BuildConfig;
+import io.nnnhook.NnnApp;
 
 import io.nnnhook.core.AdaptProgress;
 import io.nnnhook.core.DexSource;
 import io.nnnhook.core.Engine;
 import io.nnnhook.core.HookPoint;
+import io.nnnhook.core.Prefs;
 import io.nnnhook.core.Resolved;
 import io.nnnhook.util.L;
 
@@ -84,6 +86,12 @@ public final class InfoActivity extends Activity {
         desc.setTextSize(13f);
         root.addView(desc);
 
+        Button settings = new Button(this);
+        settings.setText("功能开关");
+        settings.setOnClickListener(v ->
+                startActivity(new Intent(this, SettingsActivity.class)));
+        root.addView(settings);
+
         Button pick = new Button(this);
         pick.setText("选择目标 APK 自检");
         pick.setOnClickListener(v -> pickApk());
@@ -160,6 +168,14 @@ public final class InfoActivity extends Activity {
 
     private void probe(File apk) {
         probing = true;
+        // 自检报告里的 ✓/已禁用 要反映真实开关，而不是默认值
+        try {
+            io.github.libxposed.service.XposedService svc = NnnApp.service();
+            Prefs.load(svc != null ? svc.getRemotePreferences(Prefs.GROUP) : null);
+        } catch (Throwable t) {
+            Prefs.load(null);
+            L.w("NnnHook.Info", "读开关失败，用默认值: " + t);
+        }
         progress.reset(apk.getName());
         statusView.setText("正在索引 " + apk.getName() + " …");
         ui.post(tick);
