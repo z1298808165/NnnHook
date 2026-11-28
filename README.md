@@ -316,7 +316,7 @@ v13.1.1 没做混淆这一点特别有用：它直接印证了 v13.2.1 里的推
 |---|---|
 | push 到任意分支 | CI 构建 debug 包，覆盖到 `ci-latest` 预发布 |
 | commit message 含 `[skip ci]` / `[ci skip]` | 不构建 |
-| 打 `v*` 标签（如 `v1.0.0`） | 构建 release 包，创建正式 Release |
+| 打 `v*` 标签（如 `v1.1.0`） | 构建 release 包，创建正式 Release |
 
 * * *
 

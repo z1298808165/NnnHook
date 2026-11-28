@@ -10,8 +10,8 @@ android {
         applicationId = "io.nnnhook"
         minSdk = 29
         targetSdk = 36
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = 2
+        versionName = "1.1.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
         // 只保留真机 ABI。DexKit 的四个 .so 里 x86/x86_64 共 613 KB，
