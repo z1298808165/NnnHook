@@ -8,6 +8,18 @@
 
 ## [未发布]
 
+### 体积
+
+- **release 包 686 KB → 571 KB，debug 4.36 MB → 1.62 MB**。三处改动：
+  - `abiFilters` 去掉 x86 / x86_64（-613 KB，模拟器需单独出包）
+  - `packaging.dex.useLegacyPackaging = true`，dex 压缩率 30%（-2.0 MB，AGP 默认 stored）
+  - release 开 R8 + `shrinkResources`，dex 3.11 MB → 0.61 MB（kotlin-stdlib 占 dex 的 76%，
+    裁掉未引用部分）
+- 修掉 `proguard-rules.pro` 里一条从建库起就写错的 keep：`io.nnnhook.Anchor` 少了 `.core`，
+  R8 静默忽略。之前没启用 R8，所以一直没暴露。
+- DexKit 的 keep 收敛到上游 aar 自带的 consumer 规则（只保 native 方法与 `token` 字段），
+  不再整库 keep。
+
 ### 新增
 
 - **功能开关页**：模块 App →「功能开关」，11 项全部可单独开关（会员、受限内容、赞助、防撤回、

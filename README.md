@@ -129,6 +129,30 @@ export NNNHOOK_KEY_PASSWORD=***
 ./gradlew :app:assembleRelease
 ```
 
+### 体积
+
+| 变体 | 大小 | 说明 |
+|---|---|---|
+| release | **≈ 560 KB** | R8 + 资源收缩 + dex 压缩 |
+| debug | ≈ 1.6 MB | 不混淆，便于看堆栈 |
+
+三项关键配置（`app/build.gradle.kts`）：
+
+1. **`abiFilters` 只留 `arm64-v8a` / `armeabi-v7a`** —— DexKit 的 x86 / x86_64 `.so`
+   占 613 KB，只为模拟器准备。要在模拟器上跑，临时把对应 ABI 加回来重新构建。
+2. **`packaging.dex.useLegacyPackaging = true`** —— AGP 默认把 dex 以 stored 方式塞进
+   APK（为了直接 mmap），3.1 MB 原封不动。压缩后实测 30%，省约 2 MB。
+3. **release 开 R8** —— dex 里 76% 是 kotlin-stdlib（DexKit 的硬依赖），R8 把没引用的
+   部分裁掉后 dex 从 3.1 MB 降到 600 KB 左右。
+
+> R8 之后 `Entry` / `NnnApp` / `Anchor` / `Prefs` / `HookPoint` 都按原名保留
+> （`app/proguard-rules.pro`），DexKit 只按上游 consumer 规则保 native 方法与 `token` 字段。
+> 改了混淆规则后，务必真机跑一次：DexKit 建桥失败会表现为模块完全不生效，logcat 里能看到
+> `bridge 不可用`。
+>
+> 顺序很重要：`clean` 必须在 `assemble` 之前。AGP 增量打包会在 zip 里留下空洞，
+> 增量包可能比干净包大出好几 MB，那不是依赖变胖。
+
 CI 里把 keystore 转 base64 存进 `KEYSTORE_BASE64`，配合 `KEYSTORE_PASSWORD` / `KEY_ALIAS` /
 `KEY_PASSWORD` 三个 secret 即可。
 
