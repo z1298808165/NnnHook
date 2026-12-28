@@ -12,6 +12,7 @@ import org.luckypray.dexkit.query.matchers.MethodMatcher;
 import org.luckypray.dexkit.result.ClassData;
 import org.luckypray.dexkit.result.ClassDataList;
 import org.luckypray.dexkit.result.FieldData;
+import org.luckypray.dexkit.result.FieldDataList;
 import org.luckypray.dexkit.result.MethodData;
 import org.luckypray.dexkit.result.MethodDataList;
 
@@ -236,25 +237,32 @@ public final class Engine {
             }
         }
 
-        // ── 上限诊断：读上限 key 的那个方法 ─────────────────────
+        // ── 上限诊断：旧版读上限 key 的 loadConfig / 新版配置项 getter ──
         r.limitLoaderMethods = findUsingString(b, "dialog_filters_limit_default");
         if (!r.limitLoaderMethods.isEmpty()) {
             L.i(TAG, "limit loader -> " + names(r.limitLoaderMethods));
         }
+        // v13.4.6+：配置项 getter（ql2#()I）。与旧路径二选一，谁命中用谁。
+        r.limitEntryMethods = pickLimitEntryGetters(b);
+        if (!r.limitEntryMethods.isEmpty()) {
+            L.i(TAG, "limit entry getter -> " + names(r.limitEntryMethods));
+        }
 
         // ── 上限：置顶 / 文件夹 ───────────────────────────────
+        boolean hasLimit = !r.limitLoaderMethods.isEmpty() || !r.limitEntryMethods.isEmpty();
+        String limitOk = !r.limitEntryMethods.isEmpty()
+                ? "配置项 getter 按 key 抬到 " + Anchor.LIMIT_LARGE
+                : "loadConfig 返回后按值抬升 · 特征值含 30/100";
         if (pg != null) pg.begin(HookPoint.PIN_LIMIT);
-        if (r.limitLoaderMethods.isEmpty()) {
-            if (pg != null) pg.miss(HookPoint.PIN_LIMIT, "loadConfig 未命中");
-        } else if (pg != null) {
-            pg.ok(HookPoint.PIN_LIMIT, "loadConfig 返回后按值抬升 · 特征值含 100");
+        if (pg != null) {
+            if (!hasLimit) pg.miss(HookPoint.PIN_LIMIT, "loadConfig / 配置项 getter 未命中");
+            else pg.ok(HookPoint.PIN_LIMIT, limitOk);
         }
 
         if (pg != null) pg.begin(HookPoint.FOLDER_LIMIT);
-        if (r.limitLoaderMethods.isEmpty()) {
-            if (pg != null) pg.miss(HookPoint.FOLDER_LIMIT, "loadConfig 未命中");
-        } else if (pg != null) {
-            pg.ok(HookPoint.FOLDER_LIMIT, "loadConfig 返回后按值抬升 · 特征值含 30");
+        if (pg != null) {
+            if (!hasLimit) pg.miss(HookPoint.FOLDER_LIMIT, "loadConfig / 配置项 getter 未命中");
+            else pg.ok(HookPoint.FOLDER_LIMIT, limitOk);
         }
 
         // ── 频道/群组受限标记 ─────────────────────────────────
@@ -450,6 +458,109 @@ public final class Engine {
             L.w(TAG, "pickPremiumReaders 失败: " + t);
             return Collections.emptyList();
         }
+    }
+
+    /**
+     * 上限配置项 getter（v13.4.6+ 新配置系统）。
+     *
+     * 链路：配置键（如 saved_dialogs_pinned_limit_premium）是明文，只出现在
+     * 配置初始化方法（实测 a8.&lt;init&gt;(int)）里 → 该方法 invoke 的工厂返回配置项类
+     * （实测 ql2）→ 配置项类只有一个 `()I` 实例方法（读值，带上下界 clamp）。
+     *
+     * 为什么不用 searchPackages：a8 在默认包，带包过滤的查询 0 命中（v13.4.6 首次适配
+     * 上限失效的直接原因），这里只能全量查。
+     *
+     * 候选类的判定（两条同时满足）：
+     *   1. 有且仅有一个 `()I` 实例方法
+     *   2. 有 java.util.function.IntSupplier 字段（旧版没有这个类型，天然不会误命中）
+     */
+    private List<MethodData> pickLimitEntryGetters(DexKitBridge b) {
+        List<MethodData> out = new ArrayList<>();
+        Set<String> seenGetter = new LinkedHashSet<>();
+        for (String key : Anchor.LIMIT_CONFIG_KEYS) {
+            MethodDataList inits;
+            try {
+                inits = b.findMethod(FindMethod.create()
+                        .matcher(MethodMatcher.create().usingStrings(key)));
+            } catch (Throwable t) {
+                L.w(TAG, "findUsingStrings(" + key + ") 失败: " + t);
+                continue;
+            }
+            if (inits == null) continue;
+            for (MethodData init : inits) {
+                for (MethodData g : entryGettersOf(init)) {
+                    if (seenGetter.add(key(g))) out.add(g);
+                }
+            }
+        }
+        return out;
+    }
+
+    /** 从配置初始化方法的 invoke 里找配置项类的 `()I` getter。 */
+    private List<MethodData> entryGettersOf(MethodData init) {
+        List<MethodData> out = new ArrayList<>();
+        MethodDataList invokes;
+        try {
+            invokes = init.getInvokes();
+        } catch (Throwable t) {
+            L.w(TAG, "getInvokes(" + init.getName() + ") 失败: " + t);
+            return out;
+        }
+        if (invokes == null) return out;
+
+        Set<String> checked = new LinkedHashSet<>();
+        for (MethodData inv : invokes) {
+            ClassData ret;
+            try {
+                ret = inv.getReturnType();
+            } catch (Throwable t) {
+                continue;
+            }
+            if (ret == null) continue;
+            String cls = ret.getName();
+            if (cls == null || cls.startsWith("java.") || cls.startsWith("javax.")
+                    || cls.startsWith("android.") || cls.startsWith("androidx.")
+                    || cls.startsWith("kotlin.")) continue;
+            if (!checked.add(cls)) continue;
+
+            boolean hasSupplier = false;
+            try {
+                FieldDataList fields = ret.getFields();
+                if (fields != null) {
+                    for (FieldData f : fields) {
+                        if ("java.util.function.IntSupplier".equals(f.getTypeName())) {
+                            hasSupplier = true;
+                            break;
+                        }
+                    }
+                }
+            } catch (Throwable ignore) {
+                // 字段读不到就按不命中处理
+            }
+            if (!hasSupplier) continue;
+
+            MethodDataList methods;
+            try {
+                methods = ret.getMethods();
+            } catch (Throwable t) {
+                continue;
+            }
+            if (methods == null) continue;
+            MethodData getter = null;
+            int intGetters = 0;
+            for (MethodData m : methods) {
+                if ("int".equals(m.getReturnTypeName()) && m.getParamCount() == 0
+                        && (m.getModifiers() & 0x0008) == 0) {
+                    intGetters++;
+                    getter = m;
+                }
+            }
+            if (intGetters == 1) {
+                L.i(TAG, "limit entry class -> " + cls + "#" + getter.getName() + "()I");
+                out.add(getter);
+            }
+        }
+        return out;
     }
 
     // ══════════════════════════════════════════════════════════════

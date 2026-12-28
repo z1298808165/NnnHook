@@ -44,9 +44,13 @@ public final class Resolved {
     public List<MethodData> restrictedMethods = new ArrayList<>();
     public List<Method> restrictedHooks = new ArrayList<>();
 
-    /** 读上限 key 的 loadConfig 方法（诊断用）。 */
+    /** 读上限 key 的 loadConfig 方法（旧版 ≤ v13.2.1 的落点）。 */
     public List<MethodData> limitLoaderMethods = new ArrayList<>();
     public List<Method> limitLoaderHooks = new ArrayList<>();
+
+    /** 上限配置项 getter（v13.4.6+ 的 `ql2#()I`）。 */
+    public List<MethodData> limitEntryMethods = new ArrayList<>();
+    public List<Method> limitEntryHooks = new ArrayList<>();
 
     /** 缓存命中的直接落点（不做 MethodData → Method 转换）。 */
     public List<Method> sendRequestHooks = new ArrayList<>();
@@ -74,9 +78,14 @@ public final class Resolved {
         return resolve(restrictedMethods, restrictedHooks);
     }
 
-    /** loadConfig 类方法：读上限 key 并写字段的那个（诊断用）。 */
+    /** loadConfig 类方法：读上限 key 并写字段的那个（旧版）。 */
     public List<Method> limitLoaders() {
         return resolve(limitLoaderMethods, limitLoaderHooks);
+    }
+
+    /** 上限配置项 getter：ql2#()I（v13.4.6+）。 */
+    public List<Method> limitEntries() {
+        return resolve(limitEntryMethods, limitEntryHooks);
     }
 
     /** 已解析好的可 hook 方法（赞助）。 */
@@ -105,6 +114,8 @@ public final class Resolved {
                 && antiDeleteHooks.isEmpty()
                 && limitLoaderMethods.isEmpty()
                 && limitLoaderHooks.isEmpty()
+                && limitEntryMethods.isEmpty()
+                && limitEntryHooks.isEmpty()
                 && restrictedMethods.isEmpty()
                 && restrictedHooks.isEmpty();
     }
@@ -159,6 +170,7 @@ public final class Resolved {
                 + " premiumFlag=" + premiumFlagData.size()
                 + " send=" + sendRequests.size()
                 + " loader=" + limitLoaderMethods.size()
+                + " entry=" + limitEntryMethods.size()
                 + " restricted=" + restrictedMethods.size();
     }
 }

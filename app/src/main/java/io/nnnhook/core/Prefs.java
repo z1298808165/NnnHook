@@ -113,10 +113,11 @@ public final class Prefs {
                 Group.PRIVACY, false));
 
         list.add(new Item(K_PIN_LIMIT, "置顶上限",
-                "loadConfig 返回后把值为 100 的上限字段抬到 1000。服务端仍有真实上限。",
+                "把置顶上限（premium 100 / 默认 5，文件夹内置顶 10/5）抬到 1000。"
+                        + "旧版改 loadConfig 后的字段，v13.4.6+ 改配置项读取。服务端仍有真实上限。",
                 Group.LIMIT, true));
         list.add(new Item(K_FOLDER_LIMIT, "文件夹上限",
-                "同上，值为 30 的那批（文件夹/分组上限）抬到 1000。",
+                "把文件夹数量上限（premium 30 / 默认 10）与文件夹内会话上限抬到 1000。",
                 Group.LIMIT, true));
 
         list.add(new Item(K_ADAPT_DIALOG, "适配报告弹窗",

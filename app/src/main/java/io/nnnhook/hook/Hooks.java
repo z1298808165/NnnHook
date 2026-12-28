@@ -184,7 +184,7 @@ public final class Hooks {
             }
         }
 
-        // ── 上限：文件夹 + 置顶（同一个 loadConfig 落点）──────────
+        // ── 上限：文件夹 + 置顶（新版走配置项 getter，旧版走 loadConfig）──
         boolean pin = Prefs.on(Prefs.K_PIN_LIMIT);
         boolean folder = Prefs.on(Prefs.K_FOLDER_LIMIT);
         pg.begin(HookPoint.FOLDER_LIMIT);
@@ -193,19 +193,24 @@ public final class Hooks {
             pg.disabled(HookPoint.PIN_LIMIT, "设置里已关闭");
             pg.disabled(HookPoint.FOLDER_LIMIT, "设置里已关闭");
         } else {
-            List<Method> loaders = r.limitLoaders();
-            if (loaders.isEmpty()) {
-                pg.miss(HookPoint.FOLDER_LIMIT, "loadConfig 未命中");
-                pg.miss(HookPoint.PIN_LIMIT, "loadConfig 未命中");
+            List<Method> entries = r.limitEntries();   // v13.4.6+：ql2#()I
+            List<Method> loaders = r.limitLoaders();   // ≤ v13.2.1：loadConfig
+            if (entries.isEmpty() && loaders.isEmpty()) {
+                pg.miss(HookPoint.FOLDER_LIMIT, "上限落点未命中");
+                pg.miss(HookPoint.PIN_LIMIT, "上限落点未命中");
             } else {
                 try {
-                    AtomicInteger lifted = new AtomicInteger();
-                    int n = LimitHook.install(module, loaders, seen, lifted);
+                    boolean entryMode = !entries.isEmpty();
+                    int n = entryMode
+                            ? LimitHook.installEntry(module, entries, seen)
+                            : LimitHook.install(module, loaders, seen, new AtomicInteger());
                     total += n;
                     if (n > 0) {
-                        String detail = "loadConfig 后抬升 · "
-                                + (pin && folder ? "30/100" : pin ? "100" : "30")
-                                + " → " + Anchor.LIMIT_LARGE;
+                        String detail = entryMode
+                                ? "配置项 getter 按 key 抬到 " + Anchor.LIMIT_LARGE
+                                : "loadConfig 后抬升 · "
+                                        + (pin && folder ? "30/100" : pin ? "100" : "30")
+                                        + " → " + Anchor.LIMIT_LARGE;
                         if (folder) pg.ok(HookPoint.FOLDER_LIMIT, detail);
                         else pg.disabled(HookPoint.FOLDER_LIMIT, "设置里已关闭");
                         if (pin) pg.ok(HookPoint.PIN_LIMIT, detail);

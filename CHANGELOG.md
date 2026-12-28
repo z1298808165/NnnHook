@@ -10,6 +10,19 @@
 
 ### 修复
 
+- **v13.4.6 上限失效（无限置顶 / 文件夹上限）**：v13.4.6 重写了配置系统，上限不再落在
+  `MessagesController`（旧 s6）的 int 字段上，而是 `a8` 持有的一组 `ql2` 配置项
+  （配置键 + IntSupplier + 上下界），统一由 `ql2#()I` 读值；且 `a8` 在默认包，
+  带 `searchPackages` 的 `usingStrings("dialog_filters_limit_default")` 直接 0 命中，
+  旧 `loadConfig` 路径整体失效（缓存里没有 `loader|` 落点）。
+  新增上限识别第二路径：按配置键（`saved_dialogs_pinned_limit_premium` 等）找到配置
+  初始化方法 `a8.<init>` → 顺 invoke 拿到配置项类 `ql2` 的唯一 `()I` getter → 按 key
+  覆写返回值为 1000（置顶 6 键 / 文件夹 4 键，受开关分别控制，其余配置项原样放行）。
+  `ANCHOR_REV` 11 → 12；旧版 `loadConfig` 路径保留，v13.2.1 不受影响。
+  真机 v13.4.6 实测：`dialogFiltersLimitPremium 30 / Default 10 / Chats 200/100 /
+  savedDialogsPinnedLimit 100/5 → 1000`，适配报告两项 ✓。
+- **离线适配器同步**：旧路径按 `searchPackages` 过滤（之前不过滤，v13.4.6 会假阳性地
+  报 ✓）；新增配置项 getter 路径检查。
 - **LSPosed 里进不到功能开关页**：`SettingsActivity` 缺
   `de.robv.android.xposed.category.MODULE_SETTINGS` 声明，且 `exported=false`。
   LSPosed 是用 `Intent(ACTION_MAIN).addCategory(MODULE_SETTINGS)` 解析模块设置页的，

@@ -6,14 +6,21 @@ import io.nnnhook.util.L;
 
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
+import java.lang.reflect.Modifier;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import io.github.libxposed.api.XposedModule;
 
 /**
- * 文件夹数量上限。
+ * 置顶 / 文件夹上限。两条路径，按目标版本结构自动选：
+ *
+ * <b>旧版（≤ v13.2.1）—— loadConfig 返回后抬 int 字段</b>
  *
  * 走过的弯路与最终结论（全部真机实测）：
  *   1. `dialog_filters_limit_default` 这类名字在 dex 里 fieldDef=0、fieldRef=0，
@@ -29,12 +36,129 @@ import io.github.libxposed.api.XposedModule;
  * 字段名被替换成中文长句（如 `但是巫师三狂猎每天看四小时书`），不可硬编码，
  * 因此按**值匹配**：只有取值恰好等于上限特征值（这一版是 30）的 int 字段才被抬。
  * 该值在原包内只对应 2 个字段，误伤面极小，日志会打印具体改了哪个。
+ *
+ * <b>新版（v13.4.6+）—— 配置项 getter 按 key 覆写返回值</b>
+ *
+ * v13.4.6 把配置系统重写了：上限不再落到 MessagesController 的 int 字段，而是 `a8`
+ * 持有的一组 `ql2` 配置项（key 字符串 + IntSupplier + 上下界），业务代码统一调
+ * `ql2#()I` 读值。旧路径整体失效（而且 a8 在默认包，带包过滤的查询直接 0 命中）。
+ * 新路径改为 hook 这个 `()I` getter：实例上的 String 字段（配置键 / prefs 键）命中
+ * 目标 key 集合就抬到 {@link Anchor#LIMIT_LARGE}（只抬不降），其余配置项原样放行。
  */
 public final class LimitHook {
 
     private static final String TAG = "NnnHook.Limit";
 
     private LimitHook() {}
+
+    // ══════════════════════════════════════════════════════════════
+    // 新版（v13.4.6+）：配置项 getter
+    // ══════════════════════════════════════════════════════════════
+
+    /**
+     * hook 配置项 getter `ql2#()I`，按 key 抬升返回值。
+     *
+     * 为什么是 getter：ql2 的 `()I` 是唯一的读值入口（返回值带上下界 clamp），
+     * 业务层所有上限判断都走它；命中目标 key 就返回 max(原值, LIMIT_LARGE)。
+     *
+     * 怎么区分是哪一项：ql2 实例上有两个实例 String 字段（配置键 / prefs 键），
+     * 反射读出来跟目标 key 集合比对；不在集合里的原样返回。
+     */
+    public static int installEntry(XposedModule module, List<Method> getters,
+                                   Set<Method> seen) {
+        final Set<String> keys = effectiveEntryKeys();
+        if (keys.isEmpty()) {
+            L.i(TAG, "置顶/文件夹上限都已关闭，跳过");
+            return 0;
+        }
+        int hooked = 0;
+        for (Method m : getters) {
+            if (m == null) continue;
+            if (!seen.add(m)) continue;
+
+            final String where = m.getDeclaringClass().getName() + "#" + m.getName();
+            final Field[] keyFields = stringFieldsOf(m.getDeclaringClass());
+            if (keyFields.length == 0) {
+                L.w(TAG, where + " 没有实例 String 字段，没法按 key 过滤，跳过");
+                continue;
+            }
+            // 每个 key 只打一次命中日志，避免 getter 高频调用把日志刷爆
+            final Set<String> loggedKeys = ConcurrentHashMap.newKeySet();
+            try {
+                module.hook(m).intercept(chain -> {
+                    Object ret = chain.proceed();
+                    Object self = chain.getThisObject();
+                    if (self != null) {
+                        String key = matchKey(self, keyFields, keys);
+                        if (key != null) {
+                            // 只抬不降：服务端将来把某项上限抬到 1000 以上时保留原值
+                            int cur = ret instanceof Integer ? (Integer) ret : 0;
+                            int out = Math.max(cur, Anchor.LIMIT_LARGE);
+                            if (loggedKeys.add(key)) {
+                                L.i(TAG, "[" + key + "] " + cur + " -> " + out);
+                            }
+                            return out;
+                        }
+                    }
+                    return ret;
+                });
+                hooked++;
+                L.i(TAG, "hooked entry getter " + where + " · 键 " + keys.size() + " 个");
+            } catch (Throwable t) {
+                L.e(TAG, "hook 失败: " + where, t);
+            }
+        }
+        return hooked;
+    }
+
+    /** 按开关拼出要抬的配置键集合。 */
+    private static Set<String> effectiveEntryKeys() {
+        Set<String> keys = new HashSet<>();
+        if (Prefs.on(Prefs.K_PIN_LIMIT)) keys.addAll(Arrays.asList(Anchor.PIN_LIMIT_KEYS));
+        if (Prefs.on(Prefs.K_FOLDER_LIMIT)) keys.addAll(Arrays.asList(Anchor.FOLDER_LIMIT_KEYS));
+        return keys;
+    }
+
+    /** 配置项实例上的实例 String 字段（配置键 / prefs 键），沿继承链收集。 */
+    private static Field[] stringFieldsOf(Class<?> c) {
+        List<Field> out = new ArrayList<>();
+        for (Class<?> k = c; k != null && k != Object.class; k = k.getSuperclass()) {
+            Field[] fs;
+            try {
+                fs = k.getDeclaredFields();
+            } catch (Throwable t) {
+                break;
+            }
+            for (Field f : fs) {
+                if (f.getType() != String.class) continue;
+                if (Modifier.isStatic(f.getModifiers())) continue;
+                try {
+                    f.setAccessible(true);
+                    out.add(f);
+                } catch (Throwable ignore) {
+                    // 单个字段失败不影响其它
+                }
+            }
+        }
+        return out.toArray(new Field[0]);
+    }
+
+    /** 读实例上的 String 字段，命中目标键就返回它。 */
+    private static String matchKey(Object self, Field[] fields, Set<String> keys) {
+        for (Field f : fields) {
+            try {
+                Object v = f.get(self);
+                if (v instanceof String && keys.contains(v)) return (String) v;
+            } catch (Throwable ignore) {
+                // 读失败按不命中处理
+            }
+        }
+        return null;
+    }
+
+    // ══════════════════════════════════════════════════════════════
+    // 旧版（≤ v13.2.1）：loadConfig 返回后抬 int 字段
+    // ══════════════════════════════════════════════════════════════
 
     public static int install(XposedModule module, List<Method> loaders,
                               Set<Method> seen, AtomicInteger lifted) {

@@ -269,6 +269,8 @@ public final class Entry extends XposedModule {
                 r.antiDeleteHooks.add(m);
             } else if ("loader".equals(kind)) {
                 r.limitLoaderHooks.add(m);
+            } else if ("limit".equals(kind)) {
+                r.limitEntryHooks.add(m);
             } else if ("restrict".equals(kind)) {
                 r.restrictedHooks.add(m);
             }
@@ -309,6 +311,10 @@ public final class Entry extends XposedModule {
             out.add("loader|" + TypeNames.spec(
                     d.getClassName(), d.getName(), d.getParamTypeNames()));
         }
+        for (org.luckypray.dexkit.result.MethodData d : r.limitEntryMethods) {
+            out.add("limit|" + TypeNames.spec(
+                    d.getClassName(), d.getName(), d.getParamTypeNames()));
+        }
         return out;
     }
 
@@ -323,7 +329,7 @@ public final class Entry extends XposedModule {
                         + " 判定（缓存）");
         boolean send = !r.sendRequestHooks.isEmpty();
         boolean del = !r.antiDeleteHooks.isEmpty();
-        boolean limit = !r.limitLoaderHooks.isEmpty();
+        boolean limit = !r.limitLoaderHooks.isEmpty() || !r.limitEntryHooks.isEmpty();
 
         for (HookPoint p : HookPoint.values()) {
             if (p == HookPoint.BRIDGE || p == HookPoint.PREMIUM_DESER) continue;

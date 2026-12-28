@@ -21,6 +21,7 @@ androguard 读得到同样的信息，所以结果与 logcat 对齐（已对比�
 """
 from __future__ import annotations
 
+import re
 import sys
 import zipfile
 import argparse
@@ -42,12 +43,36 @@ SPONSORED_MSGS = "Lorg/telegram/tgnet/TLRPC$messages_SponsoredMessages;"
 CONNECTIONS_MANAGER = "Lorg/telegram/tgnet/ConnectionsManager;"
 ANTI_DELETE_UPDATE = "Lorg/telegram/tgnet/tl/TL_update$TL_updateDeleteMessages;"
 
+# 与 Engine.SEARCH_PKGS 一致：DexKit 的 searchPackages 过滤
+SEARCH_PKGS = ("org.telegram", "xyz.nextalone", "tw.nekomimi",
+               "uz.unnarsx", "app.mdgram", "momo.gram")
+
 DESERIALIZERS = ("TLdeserialize", "fromConstructor")
 PREMIUM_FIELD = "premium"
+# 旧版（≤ v13.2.1）loadConfig 路径的字符串锚点
 LIMIT_KEY = "dialog_filters_limit_default"
+# 新版（v13.4.6+）配置初始化方法里的配置键（Anchor.LIMIT_CONFIG_KEYS）
+LIMIT_CONFIG_KEYS = (
+    "saved_dialogs_pinned_limit_premium",
+    "dialog_filters_limit_premium",
+)
 LIMIT_FEATURE_VALUES = (30, 100)
 
+INTRINSIC_SUPPLIER = "Ljava/util/function/IntSupplier;"
+# androguard 4.1.4 的 invoke 输出格式：
+#   invoke-static | v2, v3, v4, v5, v1, Lj10;->方法名(Ljava/lang/String; I I I Luk7;)Lql2;
+# 注意是 `->` 而不是 dexdump 的 `.`，参数之间带空格
+INVOKE_RE = re.compile(r"(L[^;]+;)->([^(]+)\(([^)]*)\)(\S+)")
+
 OK, MISS = "✓", "×"
+
+
+def in_search_pkg(cls_desc: str) -> bool:
+    """DexKit searchPackages 的等价判断：类名（点分）是否落在目标包内。"""
+    if not cls_desc.startswith("L"):
+        return False
+    name = cls_desc[1:-1].replace("/", ".")
+    return any(name == p or name.startswith(p + ".") for p in SEARCH_PKGS)
 
 
 def params_of(desc: str):
@@ -107,11 +132,25 @@ class Method:
             return []
 
 
+def invokes_of(m: "Method"):
+    """方法体里 invoke-* 的目标：(类描述符, 方法名, 返回类型描述符)。"""
+    out = []
+    for ins in m.instructions():
+        n = ins.get_name()
+        if not n or not n.startswith("invoke"):
+            continue
+        mo = INVOKE_RE.search(ins.get_output())
+        if mo:
+            out.append((mo.group(1), mo.group(2), mo.group(4)))
+    return out
+
+
 class Index:
     def __init__(self):
         self.methods: list[Method] = []
         self._seen = set()
         self.fields: dict[str, set[str]] = {}
+        self.field_types: dict[str, set[str]] = {}
         self.dex_count = 0
 
     def add(self, raw: bytes):
@@ -123,6 +162,12 @@ class Index:
                 # 字段名：ClassDef 上的 get_fields 返回 EncodedField
                 self.fields.setdefault(cdesc, set()).update(
                     f.get_name() for f in c.get_fields())
+            except Exception:
+                pass
+            try:
+                # 字段类型描述符：新版上限识别要认 IntSupplier 字段
+                self.field_types.setdefault(cdesc, set()).update(
+                    f.get_descriptor() for f in c.get_fields())
             except Exception:
                 pass
             for em in c.get_methods():
@@ -250,18 +295,46 @@ def run(apk: str) -> int:
         f"{len(anti)} 个 readParams" if anti
         else "TL_updateDeleteMessages#readParams 未命中")
 
-    # 上限 loadConfig
-    loaders = idx.using_strings(LIMIT_KEY)
-    put(OK if loaders else MISS, "pin_limit/folder_limit",
-        f"loadConfig {len(loaders)} 个: "
-        + " + ".join(f"{short(m.cls)}#{m.name}" for m in loaders)
-        if loaders else f"没有方法引用 {LIMIT_KEY}")
+    # 上限落点（两条路径，与 Engine.resolve 一致）
+    # 旧版（≤ v13.2.1）：loadConfig 引用 dialog_filters_limit_default，
+    # 且类必须落在 searchPackages 里（v13.4.6 的 a8 在默认包，带包过滤查不到——
+    # 这是第一次适配上限掉成 0 命中的直接原因，离线这里也要按同样的过滤复现）
+    loaders = [m for m in idx.using_strings(LIMIT_KEY) if in_search_pkg(m.cls)]
+
+    # 新版（v13.4.6+）：配置初始化方法引用配置键 → invoke 返回配置项类 →
+    # 该类有唯一 ()I 实例方法（getter）且带 IntSupplier 字段
+    getters = []
+    for key in LIMIT_CONFIG_KEYS:
+        for init in idx.using_strings(key):
+            for cls, _name, _ret in invokes_of(init):
+                if not (cls.startswith("L") and cls.endswith(";")):
+                    continue
+                if cls.startswith(("Ljava/", "Landroid/", "Lkotlin/", "Landroidx/")):
+                    continue
+                if INTRINSIC_SUPPLIER not in idx.field_types.get(cls, set()):
+                    continue
+                ints = [m for m in idx.methods
+                        if m.cls == cls and m.ret == "I" and not m.params]
+                if len(ints) == 1 and ints[0] not in getters:
+                    getters.append(ints[0])
+
+    if getters:
+        put(OK, "pin_limit/folder_limit",
+            f"配置项 getter {len(getters)} 个: "
+            + " + ".join(f"{short(m.cls)}#{m.name}()I" for m in getters))
+    elif loaders:
+        put(OK, "pin_limit/folder_limit",
+            f"loadConfig {len(loaders)} 个: "
+            + " + ".join(f"{short(m.cls)}#{m.name}" for m in loaders))
+    else:
+        put(MISS, "pin_limit/folder_limit",
+            f"没有方法引用 {LIMIT_KEY}（旧版）也没有配置项 getter（新版）")
 
     for ln in lines:
         print(ln)
     print(f"\n── 离线可验证项 {ok}/{total} ──")
-    print("说明：pin/folder 的实际抬升依赖运行时字段值"
-          f"（特征值 {list(LIMIT_FEATURE_VALUES)}），离线只能验证落点存在。")
+    print("说明：pin/folder 的实际抬升依赖运行时字段值 / 配置键"
+          f"（旧版特征值 {list(LIMIT_FEATURE_VALUES)}），离线只能验证落点存在。")
     return 0 if ok == total else 1
 
 

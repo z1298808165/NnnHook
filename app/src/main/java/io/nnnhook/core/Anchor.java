@@ -40,8 +40,9 @@ public final class Anchor {
      *
      * rev11：防撤回从 1 个类扩到 2 个（补 updateDeleteChannelMessages），
      *        落点集合变了，必须让旧缓存失效。
+     * rev12：上限新增 v13.4.6 配置项 getter 路径（旧 loadConfig 路径保留）。
      */
-    public static final int ANCHOR_REV = 11;
+    public static final int ANCHOR_REV = 12;
 
     /**
      * 作用域。只列要适配的分支，官方 org.telegram.messenger 不在此列。
@@ -183,21 +184,21 @@ public final class Anchor {
     /** 抬高后的值。服务端仍有真实上限，这里只影响客户端校验与 UI 提示。 */
     public static final int LIMIT_LARGE = 1000;
     /**
-     * 文件夹上限。
+     * 旧版（≤ v13.2.1）文件夹上限链路。
      *
-     * 链路实测：配置键 dialog_filters_limit_* → 持久化到
+     * 配置键 dialog_filters_limit_* → 持久化到
      * `/data/data/<pkg>/shared_prefs/mainconfig.xml` 的 `dialogFiltersLimitPremium`（实测 30）
      * → MessagesController（混淆名 s6）的 loadConfig 把它赋给某个混淆 int 字段 → UI 读字段。
      *
      * 改 XML 无效（启动被服务端 config 覆盖），改字段也无效（loadConfig 内部重赋值），
      * 唯一有效时机是 loadConfig **返回之后**再抬。
      *
-     * 字段名是中文长句无法硬编码，按值匹配：只有值恰好等于 30 的 int 字段才被抬。
-     * 换版本后先看 mainconfig.xml 里 dialogFiltersLimitPremium 的值，加进特征值数组。
+     * 字段名是中文长句无法硬编码，按值匹配：只有值恰好等于 30 / 100 的 int 字段才被抬。
+     * v13.4.6 起这条路整体失效（配置系统重写，见下方 LIMIT_CONFIG_KEYS）。
      */
 
     /**
-     * 上限特征值。取的是 `mainconfig.xml` 里这些键的实测值：
+     * 旧版上限特征值。取的是 `mainconfig.xml` 里这些键的实测值：
      *   dialogFiltersLimitPremium        = 30   → 文件夹上限
      *   savedDialogsPinnedLimitPremium   = 100  → 置顶上限（premium 档）
      *   maxFolderPinnedDialogsCountPremium = 100 → 文件夹内置顶上限
@@ -206,6 +207,57 @@ public final class Anchor {
      * 一起抬到 1000 属于同类增强，不会误伤到非上限逻辑。
      */
     public static final int[] LIMIT_FEATURE_VALUES = {30, 100};
+
+    // ── 上限：v13.4.6+ 新配置系统 ────────────────────────────────
+    //
+    // 实测 v13.4.6-f08e06c 配置系统重写：上限不再落到 MessagesController（旧版 s6）
+    // 的 int 字段上，而是 `a8` 持有的一组 `ql2` 配置项（key 字符串 + IntSupplier +
+    // 上下界），业务代码统一调 `ql2#()I` 读值，不再有"loadConfig 返回后抬字段"的时机。
+    //
+    // 两个关键事实：
+    //   1. `a8` 在默认包（类名无包名），带 searchPackages 的 usingStrings 查不到它 ——
+    //      这是 v13.4.6 第一次适配时上限掉成 0 命中的直接原因。
+    //   2. 键名仍是明文（saved_dialogs_pinned_limit_premium 等），只出现在配置初始化
+    //      方法 `a8.<init>(int)` 里；顺着它的 invoke 找到返回 `ql2` 的工厂，
+    //      `ql2` 只有一个 `()I` 实例方法（getter），且带 IntSupplier 字段。
+
+    /** 定位配置初始化方法用的配置键（两个分属置顶/文件夹，任一命中即可）。 */
+    public static final String[] LIMIT_CONFIG_KEYS = {
+            "saved_dialogs_pinned_limit_premium",
+            "dialog_filters_limit_premium",
+    };
+
+    /**
+     * 置顶上限相关配置键。同时列了配置键（snake）与旧 prefs 键名（camel）：
+     * ql2 实例上两个 String 字段（f24007 配置键 / f24006 prefs 键）都会拿来比对，
+     * 命中任一即算。
+     */
+    public static final String[] PIN_LIMIT_KEYS = {
+            "saved_dialogs_pinned_limit_premium",
+            "saved_dialogs_pinned_limit_default",
+            "dialog_filters_pinned_limit_premium",
+            "dialog_filters_pinned_limit_default",
+            "pinned_dialogs_count_max_premium",
+            "pinned_dialogs_count_max_default",
+            "savedDialogsPinnedLimitPremium",
+            "savedDialogsPinnedLimitDefault",
+            "dialogFiltersPinnedLimitPremium",
+            "dialogFiltersPinnedLimitDefault",
+            "maxPinnedDialogsCountPremium",
+            "maxPinnedDialogsCountDefault",
+    };
+
+    /** 文件夹 / 分组上限相关配置键（文件夹数量 + 文件夹内会话数）。 */
+    public static final String[] FOLDER_LIMIT_KEYS = {
+            "dialog_filters_limit_premium",
+            "dialog_filters_limit_default",
+            "dialog_filters_chats_limit_premium",
+            "dialog_filters_chats_limit_default",
+            "dialogFiltersLimitPremium",
+            "dialogFiltersLimitDefault",
+            "dialogFiltersChatsLimitPremium",
+            "dialogFiltersChatsLimitDefault",
+    };
 
     /** 诊断开关：定位混淆字段用，定位完关掉。 */
     public static final boolean DIAG_LIMIT_FIELDS = false;
