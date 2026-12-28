@@ -6,6 +6,16 @@
 - **次版本**：新增功能点
 - **修订号**：修 bug、补锚点、只调参
 
+## [1.1.1] - 2026-11-28
+
+### 修复
+
+- **LSPosed 里进不到功能开关页**：`SettingsActivity` 缺
+  `de.robv.android.xposed.category.MODULE_SETTINGS` 声明，且 `exported=false`。
+  LSPosed 是用 `Intent(ACTION_MAIN).addCategory(MODULE_SETTINGS)` 解析模块设置页的，
+  解析不到就退回「启动主界面」，于是只能落到信息页。已补 intent-filter 并开放 exported。
+- 信息页文案点名入口位置，避免和自检按钮混淆。
+
 ## [1.1.0] - 2026-11-28
 
 ### 体积

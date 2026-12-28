@@ -27,11 +27,24 @@
             </intent-filter>
         </activity>
 
-        <!-- 功能开关。写入 remote preferences，目标进程读同一份 -->
+        <!--
+            功能开关。写入 remote preferences，目标进程读同一份。
+
+            这个 intent-filter 是硬要求：LSPosed 管理学模块设置入口时，查的是
+                new Intent(ACTION_MAIN).addCategory("de.robv.android.xposed.category.MODULE_SETTINGS")
+            匹配不到就退回「启动主界面」，于是点进去永远是信息页。
+            exported 必须是 true，否则跨应用查询解析不到这个 Activity。
+        -->
         <activity
             android:name="io.nnnhook.ui.SettingsActivity"
-            android:exported="false"
-            android:theme="@android:style/Theme.DeviceDefault" />
+            android:exported="true"
+            android:theme="@android:style/Theme.DeviceDefault">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="de.robv.android.xposed.category.MODULE_SETTINGS" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity>
     </application>
 
 </manifest>

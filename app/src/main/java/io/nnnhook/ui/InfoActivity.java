@@ -79,18 +79,20 @@ public final class InfoActivity extends Activity {
         title.setTypeface(Typeface.DEFAULT_BOLD);
         root.addView(title);
 
+        // 第一屏第一个按钮就是设置页：从 LSPosed 长按「打开」也会直达这里
+        Button settings = new Button(this);
+        settings.setText("功能开关（11 项）");
+        settings.setOnClickListener(v ->
+                startActivity(new Intent(this, SettingsActivity.class)));
+        root.addView(settings);
+
         TextView desc = new TextView(this);
-        desc.setText("\n适配自检：选一个目标 APK，用与线上同一套识别逻辑跑一遍，"
+        desc.setText("\n上面是功能开关：写入 LSPosed remote preferences，改完自动热重载到目标 App。\n\n"
+                + "适配自检：选一个目标 APK，用与线上同一套识别逻辑跑一遍，"
                 + "逐点显示每个 hook API 的命中状态、落点与耗时。\n\n"
                 + "线上结果看日志：adb logcat | grep NnnHook\n");
         desc.setTextSize(13f);
         root.addView(desc);
-
-        Button settings = new Button(this);
-        settings.setText("功能开关");
-        settings.setOnClickListener(v ->
-                startActivity(new Intent(this, SettingsActivity.class)));
-        root.addView(settings);
 
         Button pick = new Button(this);
         pick.setText("选择目标 APK 自检");
